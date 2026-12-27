@@ -1,0 +1,441 @@
+use super::*;
+impl Glasem {
+    pub fn thread(&mut self, ctx: &Context) {
+        let Some(chat) = self
+            .account
+            .chats
+            .iter()
+            .find(|c| Some(c.id) == self.account.selected)
+            .cloned()
+        else {
+            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                let c = ui.max_rect().center();
+                gem(ui.painter(), c - vec2(0., 48.), 38.);
+                label(
+                    ui.painter(),
+                    c + vec2(0., 24.),
+                    Align2::CENTER_CENTER,
+                    "Выберите чат",
+                    23.,
+                    true,
+                    INK,
+                );
+            });
+            return;
+        };
+        let id = chat.id;
+        TopBottomPanel::top("contact")
+            .frame(
+                Frame::NONE
+                    .fill(tint(16, 18, 24, 52))
+                    .inner_margin(Margin::symmetric(22, 12)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui
+                        .allocate_exact_size(vec2(ui.available_width() - 50., 43.), Sense::hover());
+                    let p = ui.painter_at(r);
+                    avatar(&p, r.left_center() + vec2(21., 0.), 20., id, &chat.name);
+                    label(
+                        &p,
+                        r.min + vec2(54., 10.),
+                        Align2::LEFT_CENTER,
+                        &chat.name,
+                        17.,
+                        true,
+                        INK,
+                    );
+                    let subtitle = if self.prefs.ghost {
+                        "Режим призрака"
+                    } else if chat.group {
+                        "Группа"
+                    } else if chat.channel {
+                        "Канал"
+                    } else {
+                        "Личный чат"
+                    };
+                    label(
+                        &p,
+                        r.min + vec2(54., 33.),
+                        Align2::LEFT_CENTER,
+                        subtitle,
+                        13.,
+                        false,
+                        if self.prefs.ghost { MINT } else { DIM },
+                    );
+                    if icon(
+                        ui,
+                        "search",
+                        "Поиск в загруженных сообщениях",
+                        self.account.find.is_some(),
+                    ) {
+                        self.account.find = if self.account.find.is_some() {
+                            None
+                        } else {
+                            Some(String::new())
+                        };
+                    }
+                });
+                if self.pattern.is_some() {
+                    let shown = self.account.revealed.contains(&id);
+                    if ui
+                        .small_button(if shown {
+                            "Применить фильтр"
+                        } else {
+                            "Показать скрытые в этом чате"
+                        })
+                        .clicked()
+                    {
+                        if shown {
+                            self.account.revealed.remove(&id);
+                        } else {
+                            self.account.revealed.insert(id);
+                        }
+                    }
+                }
+                if let Some(q) = &mut self.account.find {
+                    ui.add(
+                        TextEdit::singleline(q)
+                            .hint_text("Поиск по загруженной истории")
+                            .desired_width(f32::INFINITY),
+                    );
+                }
+            });
+        if !chat.channel {
+            TopBottomPanel::bottom("compose")
+                .resizable(false)
+                .frame(Frame::NONE.inner_margin(Margin::symmetric(20, 16)))
+                .show(ctx, |ui| self.composer(ui, id));
+        }
+        let query = self.account.find.clone().unwrap_or_default().to_lowercase();
+        let demo = self.account.stage == Stage::Demo;
+        let mut photo = None;
+        let mut earlier = None;
+        let mut reply = None;
+        let mut edit = None;
+        CentralPanel::default()
+            .frame(Frame::NONE.inner_margin(Margin::symmetric(20, 6)))
+            .show(ctx, |ui| {
+                ScrollArea::vertical()
+                    .id_salt(("messages", id, &query))
+                    .auto_shrink(false)
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        let Some(rows) = self.account.messages.get(&id) else {
+                            return;
+                        };
+                        ui.add_space(6.);
+                        if !demo
+                            && !self.account.exhausted
+                            && let Some(m) = rows.first()
+                        {
+                            ui.vertical_centered(|ui| {
+                                if ui
+                                    .add_enabled(self.pending.is_none(), Button::new("Ранее"))
+                                    .clicked()
+                                {
+                                    earlier = Some(m.id);
+                                }
+                            });
+                        }
+                        let visible = |m: &Bubble| {
+                            self.account.revealed.contains(&id)
+                                || !filtered(
+                                    self.pattern.as_ref(),
+                                    self.prefs.reversed,
+                                    m.own,
+                                    &m.text,
+                                )
+                        };
+                        let mut day = "";
+                        for m in rows.iter().filter(|m| {
+                            visible(m)
+                                && (query.is_empty() || m.text.to_lowercase().contains(&query))
+                        }) {
+                            if day != m.day {
+                                day = &m.day;
+                                ui.vertical_centered(|ui| {
+                                    Frame::NONE
+                                        .fill(tint(24, 25, 32, 118))
+                                        .inner_margin(Margin::symmetric(14, 4))
+                                        .corner_radius(12)
+                                        .show(ui, |ui| {
+                                            ui.label(RichText::new(day).size(12.).color(INK));
+                                        });
+                                });
+                                ui.add_space(6.);
+                            }
+                            let width = (ui.available_width() * 0.76).min(540.);
+                            let layout = if m.own {
+                                Layout::right_to_left(Align::Min)
+                            } else {
+                                Layout::left_to_right(Align::Min)
+                            };
+                            ui.with_layout(layout, |ui| {
+                                let fill = if m.own {
+                                    tint(41, 104, 98, 220)
+                                } else {
+                                    tint(39, 42, 49, 188)
+                                };
+                                let body = Frame::NONE
+                                    .fill(fill)
+                                    .corner_radius(CornerRadius {
+                                        nw: 16,
+                                        ne: 16,
+                                        sw: if m.own { 16 } else { 5 },
+                                        se: if m.own { 5 } else { 16 },
+                                    })
+                                    .stroke(Stroke::new(1.0_f32, white(31)))
+                                    .inner_margin(Margin::symmetric(13, 6))
+                                    .show(ui, |ui| {
+                                        ui.with_layout(
+                                            Layout::top_down(if m.own {
+                                                Align::Max
+                                            } else {
+                                                Align::Min
+                                            }),
+                                            |ui| {
+                                                ui.set_max_width(width);
+                                                ui.spacing_mut().item_spacing.y = 3.;
+                                                if chat.group && !m.own && !m.sender.is_empty() {
+                                                    ui.label(
+                                                        RichText::new(&m.sender)
+                                                            .font(font(14., true))
+                                                            .color(MINT),
+                                                    );
+                                                }
+                                                if let Some(mid) = m.reply {
+                                                    let quote = rows
+                                                        .iter()
+                                                        .find(|r| r.id == mid && visible(r))
+                                                        .map_or("Ответ на сообщение", |r| &r.text);
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "│  {}",
+                                                            snippet(quote, 48)
+                                                        ))
+                                                        .size(13.)
+                                                        .color(MINT),
+                                                    );
+                                                }
+                                                if m.photo {
+                                                    if demo {
+                                                        landscape(ui, width.min(300.));
+                                                    } else if let Some(img) =
+                                                        self.account.photos.get(&(id, m.id))
+                                                    {
+                                                        ui.add(
+                                                            Image::new(img)
+                                                                .max_width(width)
+                                                                .max_height(380.)
+                                                                .corner_radius(9),
+                                                        );
+                                                    } else if ui
+                                                        .button("Открыть фотографию")
+                                                        .clicked()
+                                                    {
+                                                        photo = Some(m.id);
+                                                    }
+                                                }
+                                                if !m.text.is_empty()
+                                                    && !(m.photo && m.text == "Фотография")
+                                                {
+                                                    ui.add(
+                                                        Label::new(
+                                                            RichText::new(&m.text)
+                                                                .size(self.prefs.size)
+                                                                .color(INK),
+                                                        )
+                                                        .wrap(),
+                                                    );
+                                                }
+                                                let time = format!(
+                                                    "{}{}",
+                                                    if m.edited { "изм.  " } else { "" },
+                                                    m.time
+                                                );
+                                                let w = ui.min_rect().width().max(if m.edited {
+                                                    76.
+                                                } else {
+                                                    42.
+                                                });
+                                                let (r, _) = ui.allocate_exact_size(
+                                                    vec2(w, 15.),
+                                                    Sense::hover(),
+                                                );
+                                                label(
+                                                    ui.painter(),
+                                                    r.right_center(),
+                                                    Align2::RIGHT_CENTER,
+                                                    time,
+                                                    11.5,
+                                                    false,
+                                                    if m.own { MINT } else { DIM },
+                                                );
+                                            },
+                                        );
+                                    });
+                                ui.interact(
+                                    body.response.rect,
+                                    Id::new(("menu", id, m.id)),
+                                    Sense::click(),
+                                )
+                                .context_menu(|ui| {
+                                    if ui.button("Копировать").clicked() {
+                                        ctx.copy_text(m.text.clone());
+                                        ui.close();
+                                    }
+                                    if !chat.channel && ui.button("Ответить").clicked() {
+                                        reply = Some(m.id);
+                                        ui.close();
+                                    }
+                                    if m.own && !m.photo && ui.button("Изменить").clicked()
+                                    {
+                                        edit = Some((m.id, m.text.clone()));
+                                        ui.close();
+                                    }
+                                });
+                            });
+                        }
+                        if day.is_empty() {
+                            ui.vertical_centered(|ui| {
+                                ui.label(if query.is_empty() {
+                                    "Нет сообщений"
+                                } else {
+                                    "Ничего не найдено"
+                                });
+                            });
+                        }
+                        ui.add_space(4.);
+                    });
+            });
+        if let Some(mid) = earlier {
+            self.request(Request::History(id, mid, false));
+        }
+        if let Some(mid) = photo {
+            self.request(Request::Photo(id, mid));
+        }
+        if let Some(mid) = reply {
+            let d = self.account.drafts.entry(id).or_default();
+            d.reply = Some(mid);
+            d.edit = None;
+        }
+        if let Some((mid, text)) = edit {
+            self.account.drafts.insert(
+                id,
+                Draft {
+                    edit: Some(mid),
+                    text,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
+    fn composer(&mut self, ui: &mut Ui, id: i64) {
+        let draft = self.account.drafts.entry(id).or_default();
+        let busy = matches!(self.pending, Some(Request::Send(_, _, _)));
+        let mut submit = false;
+        if !busy
+            && draft.edit.is_none()
+            && let Some(f) = ui.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+            && f.is_file()
+        {
+            draft.file = Some(f);
+        }
+        ui.add_enabled_ui(!busy, |ui| {
+            if draft.reply.is_some() || draft.edit.is_some() || draft.file.is_some() {
+                ui.horizontal(|ui| {
+                    if icon(ui, "close", "Отменить", false) {
+                        if draft.edit.is_some() {
+                            draft.text.clear();
+                        }
+                        draft.file = None;
+                        draft.reply = None;
+                        draft.edit = None;
+                    }
+                    if draft.edit.is_some() {
+                        ui.label("Изменение сообщения");
+                    }
+                    if let Some(mid) = draft.reply {
+                        let text = self
+                            .account
+                            .messages
+                            .get(&id)
+                            .and_then(|v| v.iter().find(|m| m.id == mid))
+                            .map_or("", |m| &m.text);
+                        ui.label(format!("Ответ  ·  {}", snippet(text, 28)));
+                    }
+                    if let Some(f) = &draft.file {
+                        ui.label(snippet(
+                            &f.file_name().unwrap_or_default().to_string_lossy(),
+                            34,
+                        ));
+                    }
+                });
+            }
+            Frame::NONE
+                .corner_radius(18)
+                .stroke(Stroke::new(1.0_f32, white(47)))
+                .fill(tint(23, 26, 32, 133))
+                .inner_margin(Margin::symmetric(9, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if icon(ui, "plus", "Прикрепить файл", false)
+                            && draft.edit.is_none()
+                            && let Some(path) = rfd::FileDialog::new().pick_file()
+                        {
+                            draft.file = Some(path);
+                        }
+                        let w = ui.available_width() - 54.;
+                        let editor = Id::new(("compose", id));
+                        let enter = ui.memory(|m| m.has_focus(editor))
+                            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+                        ScrollArea::vertical()
+                            .id_salt("input")
+                            .min_scrolled_height(0.)
+                            .max_height(100.)
+                            .max_width(w)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    TextEdit::multiline(&mut draft.text)
+                                        .id(editor)
+                                        .desired_rows(1)
+                                        .desired_width(w)
+                                        .margin(Margin::symmetric(3, 8))
+                                        .frame(false)
+                                        .font(font(16., false))
+                                        .hint_text("Сообщение…"),
+                                );
+                            });
+                        let (r, response) =
+                            ui.allocate_exact_size(Vec2::splat(38.), Sense::click());
+                        ui.painter().circle_filled(
+                            r.center(),
+                            18.,
+                            if draft.valid() { MINT } else { white(25) },
+                        );
+                        let c = r.center();
+                        let s = Stroke::new(2.0_f32, if draft.valid() { DEEP } else { DIM });
+                        ui.painter()
+                            .line_segment([c + vec2(0., 8.), c - vec2(0., 8.)], s);
+                        ui.painter().add(Shape::line(
+                            vec![c + vec2(-7., -1.), c - vec2(0., 8.), c + vec2(7., -1.)],
+                            s,
+                        ));
+                        submit = enter
+                            || response
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text("Отправить · Enter")
+                                .clicked();
+                        if submit {
+                            ui.memory_mut(|m| m.request_focus(editor));
+                        }
+                    });
+                });
+        });
+        if submit {
+            self.send(id);
+        }
+    }
+}
