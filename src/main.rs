@@ -1,481 +1,113 @@
 #![windows_subsystem = "windows"]
-mod art;
-mod model;
-mod network;
-mod storage;
-mod thread;
-mod views;
+//! Glasem owns visual presentation only. The official Qt client owns all
+//! Telegram authentication, network access, updates and account storage.
+mod glass;
 
-use art::*;
-use eframe::egui::*;
-use model::*;
-use network::{Event, Link, Request, start};
+use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
+    env, fs, io,
+    path::{Path, PathBuf},
+    process::Command,
 };
 
-fn main() -> eframe::Result {
-    let opts = eframe::NativeOptions {
-        viewport: ViewportBuilder::default()
-            .with_title("Glasem")
-            .with_inner_size([1080., 740.])
-            .with_min_inner_size([800., 600.])
-            .with_transparent(true)
-            .with_decorations(false)
-            .with_drag_and_drop(true)
-            .with_icon(app_icon()),
-        centered: true,
-        ..Default::default()
-    };
-    eframe::run_native("Glasem", opts, Box::new(|cc| Ok(Box::new(Glasem::new(cc)))))
-}
-fn app_icon() -> IconData {
-    let mut rgba = Vec::new();
-    for y in 0..64 {
-        for x in 0..64 {
-            let dx = (x as f32 - 31.5).abs();
-            let dy = (y as f32 - 31.5).abs();
-            let col = if (dx - 16.).max(0.).hypot((dy - 16.).max(0.)) > 15.5 {
-                Color32::TRANSPARENT
-            } else if x >= 8
-                && y >= 10 + (54 - x) / 3
-                && x <= 54 - (y - 10) / 4
-                && y < 28 + (x - 8) * 2 / 3
-            {
-                if y < 10 + (54 - x) * 2 / 3 {
-                    INK
-                } else if y < 10 + (54 - x) {
-                    Color32::from_rgb(63, 166, 162)
-                } else {
-                    MINT
-                }
-            } else {
-                DEEP
-            };
-            rgba.extend_from_slice(&col.to_array());
+const NATIVE: Option<&str> = option_env!("GLASEM_NATIVE_SHA256");
+const ENGINE: &str = if NATIVE.is_some() {
+    "core/GlasemCore.exe"
+} else {
+    "core/AyuGram.exe"
+};
+const CORE_SHA: &str = "4a16692e919616b4e122685291b9b4bfa74eb5f0b3bf9b8df4920b0cfb45b2a1";
+
+fn verify(path: &Path, expected: &str) -> io::Result<()> {
+    let mut hash = Sha256::new();
+    let mut file = fs::File::open(path)?;
+    use std::{fmt::Write, io::Read};
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
         }
+        hash.update(&buf[..n]);
     }
-    IconData {
-        rgba,
-        width: 64,
-        height: 64,
+    let mut digest = String::with_capacity(64);
+    for byte in hash.finalize() {
+        write!(digest, "{byte:02x}").unwrap();
     }
-}
-#[derive(PartialEq, Eq, Default)]
-enum Stage {
-    #[default]
-    Restore,
-    Login,
-    Code,
-    Password,
-    Chats,
-    Demo,
-}
-#[derive(Default)]
-struct Account {
-    stage: Stage,
-    id: String,
-    hash: String,
-    phone: String,
-    code: String,
-    password: String,
-    chats: Vec<Chat>,
-    selected: Option<i64>,
-    messages: HashMap<i64, Vec<Bubble>>,
-    drafts: HashMap<i64, Draft>,
-    photos: HashMap<(i64, i32), TextureHandle>,
-    filter: usize,
-    query: String,
-    find: Option<String>,
-    exhausted: bool,
-    limit: usize,
-    more: bool,
-    revealed: std::collections::HashSet<i64>,
-}
-struct Glasem {
-    link: Link,
-    account: Account,
-    prefs: Settings,
-    pattern: Option<regex::Regex>,
-    settings: bool,
-    acrylic: bool,
-    pending: Option<Request>,
-    error: String,
-    next_sync: Instant,
-    ticks: usize,
-    confirm_exit: bool,
-}
-impl Glasem {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        setup(&cc.egui_ctx);
-        let acrylic = window_vibrancy::apply_acrylic(cc, Some((29, 30, 35, 75))).is_ok();
-        let prefs: Settings = storage::path("preferences.json")
-            .ok()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
-        let mut this = Self {
-            link: start(cc.egui_ctx.clone()),
-            account: Account::default(),
-            pattern: compile(&prefs.pattern),
-            prefs,
-            acrylic,
-            settings: false,
-            pending: None,
-            error: String::new(),
-            next_sync: Instant::now(),
-            ticks: 0,
-            confirm_exit: false,
-        };
-        if std::env::args().any(|a| a == "--demo") {
-            this.demo()
-        } else {
-            this.request(Request::Restore)
-        }
-        this
+    if digest != expected {
+        return Err(io::Error::other(
+            "Файл ядра отличается от проверенного выпуска 7.2.9. Распакуйте пакет Glasem целиком в новую папку.",
+        ));
     }
-    fn save_prefs(&mut self) {
-        if let Err(e) = storage::path("preferences.json")
-            .and_then(|p| Ok(std::fs::write(p, serde_json::to_vec(&self.prefs)?)?))
-        {
-            self.error = format!("Настройки не сохранены. {e}");
-        }
-    }
-    fn demo(&mut self) {
-        let (chats, rows) = demo();
-        self.account = Account {
-            stage: Stage::Demo,
-            chats,
-            selected: Some(1),
-            messages: HashMap::from([(1, rows)]),
-            ..Default::default()
-        };
-        self.error.clear();
-    }
-    fn request(&mut self, req: Request) {
-        if self.pending.is_some() {
-            return;
-        }
-        self.error.clear();
-        // Keep only the chat and operation metadata while a request is running.
-        let tag = match &req {
-            Request::Send(id, _, _) => Request::Send(*id, Draft::default(), false),
-            Request::History(id, b, r) => Request::History(*id, *b, *r),
-            Request::Dialogs(n) => Request::Dialogs(*n),
-            _ => Request::Restore,
-        };
-        if self.link.tx.send(req).is_ok() {
-            self.pending = Some(tag)
-        } else {
-            self.error = "Сетевой модуль остановлен. Перезапустите Glasem.".into();
-        }
-    }
-    fn refresh(&mut self) {
-        self.next_sync = Instant::now() + Duration::from_secs(8);
-        self.request(Request::Dialogs(self.account.limit.max(100)));
-    }
-    fn select(&mut self, id: i64) {
-        if self.pending.is_some() {
-            return;
-        }
-        self.account.selected = Some(id);
-        self.error.clear();
-        self.account.find = None;
-        self.account.exhausted = false;
-        if self.account.stage == Stage::Demo {
-            if let Some(chat) = self.account.chats.iter_mut().find(|c| c.id == id) {
-                if !self.prefs.ghost {
-                    chat.unread = 0;
-                }
-                self.account.messages.entry(id).or_insert_with(|| {
-                    vec![Bubble {
-                        id: 1,
-                        text: chat.preview.clone(),
-                        time: chat.time.clone(),
-                        day: "Сегодня".into(),
-                        ..Default::default()
-                    }]
-                });
-            }
-        } else {
-            self.account.messages.clear();
-            self.account.photos.clear();
-            self.request(Request::History(id, 0, !self.prefs.ghost));
-        }
-    }
-    fn update_network(&mut self, ctx: &Context) {
-        while let Ok(event) = self.link.rx.try_recv() {
-            let op = self.pending.take();
-            match event {
-                Event::Error(e) => {
-                    self.error = e;
-                    self.next_sync = Instant::now() + Duration::from_secs(30);
-                }
-                Event::Login => {
-                    self.account = Account {
-                        stage: Stage::Login,
-                        ..Default::default()
-                    };
-                    self.settings = false;
-                }
-                Event::Code => {
-                    self.account.hash.clear();
-                    self.account.stage = Stage::Code;
-                }
-                Event::Password => {
-                    self.account.code.clear();
-                    self.account.stage = Stage::Password;
-                }
-                Event::Ready => {
-                    self.account = Account {
-                        stage: Stage::Chats,
-                        limit: 100,
-                        ..Default::default()
-                    };
-                    self.refresh();
-                }
-                Event::Dialogs(chats) => {
-                    self.account.more = chats.len() >= self.account.limit;
-                    self.account.chats = chats;
-                    if let Some(id) = self.account.selected {
-                        if self.account.chats.iter().any(|c| c.id == id) {
-                            let read = self
-                                .account
-                                .chats
-                                .iter()
-                                .any(|c| c.id == id && c.unread > 0)
-                                && !self.prefs.ghost
-                                && ctx.input(|i| i.focused)
-                                && !self.settings;
-                            self.request(Request::History(id, 0, read));
-                        } else {
-                            self.account.selected = None;
-                        }
-                    }
-                }
-                Event::History(id, before, rows) => {
-                    if self.account.selected != Some(id) {
-                        continue;
-                    }
-                    if matches!(op, Some(Request::History(_, _, true)))
-                        && let Some(chat) = self.account.chats.iter_mut().find(|c| c.id == id)
-                    {
-                        chat.unread = 0;
-                    }
-                    let msgs = self.account.messages.entry(id).or_default();
-                    if before != 0 || msgs.is_empty() {
-                        self.account.exhausted = rows.len() < 50;
-                    }
-                    merge(msgs, rows, before);
-                }
-                Event::Sent(id) => {
-                    self.account.drafts.remove(&id);
-                    self.refresh();
-                }
-                Event::Photo(id, mid, img) => {
-                    if self.account.photos.len() >= 16 {
-                        self.account.photos.clear();
-                    }
-                    self.account.photos.insert(
-                        (id, mid),
-                        ctx.load_texture(format!("{id}-{mid}"), img, TextureOptions::LINEAR),
-                    );
-                }
-            }
-        }
-        if self.account.stage == Stage::Chats {
-            if Instant::now() >= self.next_sync
-                && self.pending.is_none()
-                && self.error.is_empty()
-                && !self.settings
-            {
-                self.ticks += 1;
-                self.next_sync = Instant::now() + Duration::from_secs(8);
-                if let Some(id) = self.account.selected
-                    && !self.ticks.is_multiple_of(3)
-                {
-                    self.request(Request::History(
-                        id,
-                        0,
-                        !self.prefs.ghost
-                            && ctx.input(|i| i.focused)
-                            && self
-                                .account
-                                .chats
-                                .iter()
-                                .any(|c| c.id == id && c.unread > 0),
-                    ));
-                } else {
-                    self.refresh();
-                }
-            }
-            ctx.request_repaint_after(Duration::from_secs(1));
-        }
-    }
-    fn send(&mut self, id: i64) {
-        let d = self.account.drafts.entry(id).or_default();
-        if self.pending.is_some() {
-            self.error = "Дождитесь завершения загрузки и повторите отправку.".into();
-            return;
-        }
-        if !d.valid() {
-            if !d.text.trim().is_empty() {
-                self.error = "Слишком длинное сообщение.".into();
-            }
-            return;
-        }
-        let draft = d.clone();
-        if self.account.stage == Stage::Demo {
-            let rows = self.account.messages.entry(id).or_default();
-            if let Some(edit) = draft.edit {
-                if let Some(m) = rows.iter_mut().find(|m| m.id == edit) {
-                    m.text = draft.text;
-                    m.edited = true;
-                }
-            } else {
-                let time = chrono::Local::now().format("%H:%M").to_string();
-                let text = if draft.file.is_some() {
-                    format!("Файл  {}", draft.text)
-                } else {
-                    draft.text
-                };
-                rows.push(Bubble {
-                    id: rows.last().map_or(1, |m| m.id + 1),
-                    own: true,
-                    text,
-                    time,
-                    day: "Сегодня".into(),
-                    reply: draft.reply,
-                    ..Default::default()
-                });
-            }
-            if let Some(c) = self.account.chats.iter_mut().find(|c| c.id == id)
-                && let Some(m) = rows.last()
-            {
-                c.preview = m.text.clone();
-                c.own = true;
-                c.time = m.time.clone();
-            }
-            *d = Draft::default();
-        } else {
-            self.request(Request::Send(
-                id,
-                draft,
-                self.prefs.silent.enabled(self.prefs.ghost),
-            ));
-        }
-    }
-}
-fn merge(old: &mut Vec<Bubble>, mut new: Vec<Bubble>, before: i32) {
-    if before != 0 {
-        new.retain(|m| m.id < before);
-        new.append(old);
-        *old = new;
-    } else {
-        if new.len() == 50 {
-            old.retain(|m| m.id < new[0].id)
-        } else {
-            old.clear()
-        }
-        old.append(&mut new);
-    }
+    Ok(())
 }
 
-impl eframe::App for Glasem {
-    fn clear_color(&self, _: &Visuals) -> [f32; 4] {
-        [0.; 4]
-    }
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        self.update_network(ctx);
-        let a = if self.acrylic {
-            (self.prefs.opacity as f32 * 2.55) as u8
-        } else {
-            255
-        };
-        let rect = ctx.content_rect();
-        let p = ctx.layer_painter(LayerId::background());
-        p.rect_filled(rect, 12, tint(24, 25, 30, a));
-        // Cover the native DWM caption glyphs behind our custom controls.
-        p.rect_filled(
-            Rect::from_min_max(
-                pos2(rect.right() - 145., rect.top()),
-                rect.right_top() + vec2(0., 45.),
-            ),
-            CornerRadius {
-                nw: 0,
-                ne: 12,
-                sw: 14,
-                se: 0,
-            },
-            Color32::from_rgb(35, 37, 46),
-        );
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            if self.settings {
-                self.settings = false;
-                self.confirm_exit = false;
-            } else {
-                self.account.find = None;
-            }
-        }
-        TopBottomPanel::top("title")
-            .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 6)))
-            .show(ctx, |ui| self.title(ui));
-        if !self.error.is_empty() {
-            TopBottomPanel::bottom("error")
-                .frame(Frame::NONE.fill(tint(110, 40, 52, 234)).inner_margin(10))
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        if icon(ui, "close", "Закрыть", false) {
-                            self.error.clear();
-                        }
-                        ui.label(&self.error);
-                    });
-                });
-        }
-        if matches!(self.account.stage, Stage::Demo | Stage::Chats) {
-            SidePanel::left("chats")
-                .resizable(true)
-                .default_width(318.)
-                .width_range(268.0..=380.0)
-                .frame(Frame::NONE.fill(tint(21, 19, 23, 88)).inner_margin(12))
-                .show(ctx, |ui| self.sidebar(ui));
-            self.thread(ctx);
-        } else {
-            CentralPanel::default()
-                .frame(Frame::NONE)
-                .show(ctx, |ui| self.login(ui));
-        }
-        if self.settings {
-            self.preferences(ctx);
-        }
-        let overlay = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("edge")));
-        overlay.rect_stroke(
-            rect,
-            12,
-            Stroke::new(1.0_f32, white(49)),
-            StrokeKind::Inside,
-        );
-    }
+fn profile(base: PathBuf) -> PathBuf {
+    base.join("Glasem").join("Desktop")
 }
 
-#[test]
-fn pagination_and_refresh() {
-    let rows = |start: i32, end: i32| {
-        (start..end)
-            .map(|id| Bubble {
-                id,
-                ..Default::default()
-            })
-            .collect::<Vec<_>>()
-    };
-    let mut old = rows(51, 101);
-    merge(&mut old, rows(1, 51), 51);
-    merge(&mut old, rows(52, 102), 0);
-    assert_eq!(
-        old.iter().map(|m| m.id).collect::<Vec<_>>(),
-        (1..102).collect::<Vec<_>>()
+fn run() -> io::Result<()> {
+    let exe = env::current_exe()?;
+    let root = exe.parent().unwrap();
+    let client = root.join(ENGINE);
+    if !client.is_file() {
+        return Err(io::Error::other(
+            "Распакуйте архив целиком. Рядом с Glasem.exe должна быть папка core.",
+        ));
+    }
+    verify(&client, NATIVE.unwrap_or(CORE_SHA))?;
+    let dir = profile(
+        env::var_os("LOCALAPPDATA")
+            .ok_or_else(|| io::Error::other("Недоступен LOCALAPPDATA"))?
+            .into(),
     );
-    merge(&mut old, vec![], 0);
-    assert!(old.is_empty());
+    fs::create_dir_all(&dir)?;
+    let prefs = dir.parent().unwrap().join("appearance.txt");
+    let alpha = fs::read_to_string(&prefs)
+        .ok()
+        .and_then(|v| v.trim().parse::<u8>().ok())
+        .filter(|v| glass::LEVELS.contains(v))
+        .unwrap_or(glass::LEVELS[1]);
+    let mut child = Command::new(&client)
+        .current_dir(client.parent().unwrap())
+        .arg("-workdir")
+        .arg(&dir)
+        .arg("-noupdate")
+        .spawn()?;
+    glass::run(&mut child, &prefs, alpha)
+}
+fn main() {
+    if let Err(e) = run() {
+        glass::error(&e.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn profile_does_not_reuse_either_client() {
+        let base = PathBuf::from("C:/AppData/Local");
+        assert_eq!(profile(base.clone()), base.join("Glasem/Desktop"));
+        assert_ne!(profile(base.clone()), base.join("AyuGram"));
+    }
+    #[test]
+    fn rejects_mismatched_engine() {
+        assert!(verify(Path::new("Cargo.toml"), CORE_SHA).is_err());
+    }
+    #[test]
+    fn full_client_starts_with_qr() {
+        let controller =
+            include_str!("../desktop/Telegram/SourceFiles/window/window_controller.cpp");
+        assert!(controller.contains("Intro::EnterPoint::Qr"));
+        let qr = include_str!("../desktop/Telegram/SourceFiles/intro/intro_qr.cpp");
+        for symbol in [
+            "MTPauth_ExportLoginToken",
+            "MTPauth_ImportLoginToken",
+            "MTPDupdateLoginToken",
+            "_refreshTimer",
+        ] {
+            assert!(qr.contains(symbol));
+        }
+    }
 }

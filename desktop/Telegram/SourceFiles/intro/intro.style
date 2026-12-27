@@ -179,9 +179,9 @@ introQrTop: -18px;
 introQrPixel: 50px; // large enough
 introQrMaxSize: 180px;
 introQrBackgroundSkip: 12px;
-introQrBackgroundRadius: 8px;
-introQrLabelsWidth: 300px;
-introQrTitleWidth: 320px;
+introQrBackgroundRadius: 16px;
+introQrLabelsWidth: 322px;
+introQrTitleWidth: 348px;
 introQrTitle: FlatLabel(defaultFlatLabel) {
 	textFg: introTitleFg;
 	align: align(top);
@@ -198,5 +198,5 @@ introQrStep: FlatLabel(defaultFlatLabel) {
 introQrStepsTop: 232px;
 introQrStepMargins: margins(20px, 8px, 0px, 0px);
 introQrSkipTop: 360px;
-introQrCenterSize: 44px;
+introQrCenterSize: 38px;
 introQrPlane: icon {{ "intro_qr_plane", activeButtonFg }};

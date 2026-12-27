@@ -10,6 +10,7 @@
 
 namespace AyuAssets {
 
+ICON(GLASEM, "glasem");
 ICON(DEFAULT, "default");
 ICON(ALT, "alt");
 ICON(DISCORD, "discord");

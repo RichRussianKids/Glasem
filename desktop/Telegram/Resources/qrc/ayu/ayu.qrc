@@ -1,5 +1,7 @@
 <RCC>
     <qresource prefix="/gui">
+        <file alias="art/ayu/glasem/app.svg">../../art/ayu/glasem/app.svg</file>
+        <file alias="art/ayu/glasem/app_icon.ico">../../art/ayu/glasem/app_icon.ico</file>
         <file alias="art/ayu/alt/app.svg">../../art/ayu/alt/app.svg</file>
         <file alias="art/ayu/alt/app_icon.ico">../../art/ayu/alt/app_icon.ico</file>
         <file alias="art/ayu/bard/app.svg">../../art/ayu/bard/app.svg</file>

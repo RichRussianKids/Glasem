@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="glass" cx=".2" cy=".06" r="1.06">
+      <stop stop-color="#29728d"/><stop offset="1" stop-color="#141e2b"/>
+    </radialGradient>
+    <linearGradient id="light" x2="0" y2="1">
+      <stop stop-color="#edffff"/><stop offset="1" stop-color="#83d3ff"/>
+    </linearGradient>
+  </defs>
+  <circle cx="128" cy="128" r="128" fill="url(#glass)"/>
+  <path d="M183 87 A68 68 0 1 0 195 131 H131" fill="none" stroke="url(#light)" stroke-width="28" stroke-linejoin="round"/>
+</svg>

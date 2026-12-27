@@ -62,7 +62,7 @@ namespace {
 }
 
 [[nodiscard]] QColor QrActiveColor() {
-	return QColor(0x40, 0xA7, 0xE3); // Default windowBgActive.
+	return QColor(0x26, 0x86, 0xA8);
 }
 
 [[nodiscard]] not_null<Ui::RpWidget*> PrepareQrWidget(
