@@ -1,7 +1,7 @@
 use std::{
     io,
+    os::windows::io::{AsRawHandle, OwnedHandle},
     path::Path,
-    process::Child,
     ptr::{null, null_mut},
     time::{Duration, Instant},
 };
@@ -15,9 +15,10 @@ use windows_sys::{
     core::w,
 };
 
-pub const LEVELS: [u8; 4] = [195, 219, 239, 255];
-const TRAY: u32 = WM_APP + 9;
-fn wide(s: &str) -> Vec<u16> {
+use crate::settings;
+pub const LEVELS: [u8; 5] = [153, 195, 219, 239, 255];
+
+pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 pub fn error(s: &str) {
@@ -95,7 +96,7 @@ struct Surface {
 }
 
 impl Surface {
-    fn new(pid: u32, alpha: u8) -> io::Result<Self> {
+    fn new(pid: u32, alpha: u8, owner: HWND) -> io::Result<Self> {
         // SAFETY: all window operations stay on the creating thread.
         unsafe {
             let instance = GetModuleHandleW(null());
@@ -137,10 +138,10 @@ impl Surface {
                 && attr(plate, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW);
             let mut tray = NOTIFYICONDATAW {
                 cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-                hWnd: plate,
+                hWnd: owner,
                 uID: 1,
                 uFlags: NIF_ICON | NIF_TIP | NIF_MESSAGE,
-                uCallbackMessage: TRAY,
+                uCallbackMessage: settings::callback(),
                 hIcon: LoadIconW(instance, 1usize as _),
                 ..Default::default()
             };
@@ -250,57 +251,6 @@ impl Surface {
             }
         }
     }
-
-    fn menu(&mut self, prefs: &Path) {
-        // SAFETY: the menu and its strings live through the synchronous
-        // TrackPopupMenu call. DestroyMenu releases all its items.
-        unsafe {
-            let menu = CreatePopupMenu();
-            if menu.is_null() {
-                return;
-            }
-            let label = if !self.supported {
-                "Glasem   ·   Acrylic недоступен"
-            } else {
-                "Glasem   ·   Прозрачность"
-            };
-            AppendMenuW(menu, MF_DISABLED | MF_GRAYED, 0, wide(label).as_ptr());
-            AppendMenuW(menu, MF_SEPARATOR, 0, null());
-            for (i, name) in ["Выразительная", "Сбалансированная", "Лёгкая", "Выключена"]
-                .iter()
-                .enumerate()
-            {
-                let check = if LEVELS[i] == self.alpha {
-                    MF_CHECKED
-                } else {
-                    0
-                };
-                AppendMenuW(menu, MF_STRING | check, i + 1, wide(name).as_ptr());
-            }
-            let mut cursor = POINT::default();
-            GetCursorPos(&mut cursor);
-            SetForegroundWindow(self.plate);
-            let choice = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                cursor.x,
-                cursor.y,
-                0,
-                self.plate,
-                null(),
-            );
-            PostMessageW(self.plate, WM_NULL, 0, 0);
-            DestroyMenu(menu);
-            if let Some(alpha) = LEVELS.get((choice - 1) as usize) {
-                self.remove();
-                self.alpha = *alpha;
-                if std::fs::write(prefs, alpha.to_string()).is_err() {
-                    error("Не удалось сохранить выбор прозрачности.");
-                }
-                self.tick();
-            }
-        }
-    }
 }
 impl Drop for Surface {
     fn drop(&mut self) {
@@ -313,12 +263,38 @@ impl Drop for Surface {
     }
 }
 
-pub fn run(child: &mut Child, prefs: &Path, alpha: u8) -> io::Result<()> {
+pub fn run(child: OwnedHandle, prefs: &Path, alpha: u8, resume: bool) -> io::Result<()> {
     // SAFETY: this is the initial UI setup on the main thread.
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
-    let mut s = Surface::new(child.id(), alpha)?;
+    use windows_sys::Win32::System::Threading::{GetProcessId, WaitForSingleObject};
+    let pid = unsafe { GetProcessId(child.as_raw_handle()) };
+    if pid == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let panel = settings::Panel::new()?;
+    let mut s = Surface::new(pid, alpha, panel.hwnd)?;
+    if resume {
+        s.client = locate(pid);
+        if owned(s.client, pid) {
+            let mut previous = 0;
+            let mut flags = 0;
+            // Recover only our old uniform alpha layer during a host upgrade.
+            if unsafe {
+                GetLayeredWindowAttributes(s.client, null_mut(), &mut previous, &mut flags)
+            } != 0
+                && flags == LWA_ALPHA
+                && LEVELS.contains(&previous)
+            {
+                s.active = true;
+                s.remove();
+            }
+        }
+    }
+    if std::env::args().any(|a| a == "--settings") {
+        panel.show(alpha, s.supported);
+    }
     let mut notified = false;
     let mut first = true;
     let start = Instant::now();
@@ -326,9 +302,8 @@ pub fn run(child: &mut Child, prefs: &Path, alpha: u8) -> io::Result<()> {
     // A standard thread message pump also handles tray clicks when hidden.
     // The timer is slower while minimized to avoid busy waiting.
     unsafe {
-        let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
         let mut msg = MSG::default();
-        while child.try_wait()?.is_none() {
+        while WaitForSingleObject(child.as_raw_handle(), 0) == WAIT_TIMEOUT {
             s.tick();
             if !notified && !s.client.is_null() {
                 notified = Shell_NotifyIconW(NIM_ADD, &s.tray) != 0;
@@ -353,15 +328,41 @@ pub fn run(child: &mut Child, prefs: &Path, alpha: u8) -> io::Result<()> {
                 if msg.message == WM_QUIT {
                     return Ok(());
                 }
-                if msg.message == taskbar && taskbar != 0 {
-                    notified = false;
+                if msg.hwnd == panel.hwnd {
+                    match msg.message {
+                        settings::READD => {
+                            notified = false;
+                            continue;
+                        }
+                        settings::OPEN => {
+                            panel.show(s.alpha, s.supported);
+                            continue;
+                        }
+                        settings::SELECT => {
+                            if let Some(&alpha) = LEVELS.get(msg.wParam) {
+                                if alpha != s.alpha {
+                                    s.alpha = alpha;
+                                    if s.active
+                                        && owned(s.client, s.pid)
+                                        && alpha != 255
+                                        && SetLayeredWindowAttributes(s.client, 0, alpha, LWA_ALPHA)
+                                            == 0
+                                    {
+                                        s.remove();
+                                    }
+                                    s.tick();
+                                    if std::fs::write(prefs, alpha.to_string()).is_err() {
+                                        error("Не удалось сохранить выбор прозрачности.");
+                                    }
+                                }
+                                panel.update(s.alpha, s.supported);
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
                 }
-                if msg.message == TRAY
-                    && msg.hwnd == s.plate
-                    && matches!(msg.lParam as u32, WM_LBUTTONUP | WM_RBUTTONUP)
-                {
-                    s.menu(prefs);
-                } else {
+                if IsWindowVisible(panel.hwnd) == 0 || IsDialogMessageW(panel.hwnd, &msg) == 0 {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
@@ -373,7 +374,7 @@ pub fn run(child: &mut Child, prefs: &Path, alpha: u8) -> io::Result<()> {
 
 #[test]
 fn opacity_presets() {
-    assert_eq!(LEVELS[3], 255);
+    assert_eq!(LEVELS[4], 255);
     assert!(LEVELS.is_sorted());
-    assert!(LEVELS[0] >= 190);
+    assert!(LEVELS[0] >= 150);
 }

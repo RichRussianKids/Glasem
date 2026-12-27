@@ -53,6 +53,7 @@ fn main() {
     let ico = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("Glasem.ico");
     fs::write(&ico, buffer).unwrap();
     winresource::WindowsResource::new()
+        .set_manifest(r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>"#)
         .set_icon(ico.to_str().unwrap())
         .set("ProductName", "Glasem")
         .set("FileDescription", "Glasem Desktop")

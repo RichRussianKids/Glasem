@@ -2,6 +2,11 @@
 //! Glasem owns visual presentation only. The official Qt client owns all
 //! Telegram authentication, network access, updates and account storage.
 mod glass;
+mod settings;
+use std::os::windows::{
+    ffi::OsStringExt,
+    io::{FromRawHandle, OwnedHandle},
+};
 
 use sha2::{Digest, Sha256};
 use std::{
@@ -46,7 +51,39 @@ fn profile(base: PathBuf) -> PathBuf {
     base.join("Glasem").join("Desktop")
 }
 
+fn resume_engine(pid: u32, client: &Path) -> io::Result<OwnedHandle> {
+    use windows_sys::Win32::System::Threading::*;
+    // Only the already-running engine next to this verified host may be resumed.
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        )
+    };
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let mut path = vec![0u16; 32768];
+    let mut size = path.len() as u32;
+    use std::os::windows::io::AsRawHandle;
+    if unsafe {
+        QueryFullProcessImageNameW(handle.as_raw_handle(), 0, path.as_mut_ptr(), &mut size)
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&path[..size as usize]));
+    if path.canonicalize()? != client.canonicalize()? {
+        return Err(io::Error::other("Запущено другое ядро."));
+    }
+    Ok(handle)
+}
 fn run() -> io::Result<()> {
+    if settings::show_running() {
+        return Ok(());
+    }
     let exe = env::current_exe()?;
     let root = exe.parent().unwrap();
     let client = root.join(ENGINE);
@@ -68,13 +105,22 @@ fn run() -> io::Result<()> {
         .and_then(|v| v.trim().parse::<u8>().ok())
         .filter(|v| glass::LEVELS.contains(v))
         .unwrap_or(glass::LEVELS[1]);
-    let mut child = Command::new(&client)
-        .current_dir(client.parent().unwrap())
-        .arg("-workdir")
-        .arg(&dir)
-        .arg("-noupdate")
-        .spawn()?;
-    glass::run(&mut child, &prefs, alpha)
+    let resume = env::args().find_map(|s| {
+        s.strip_prefix("--resume=")
+            .and_then(|v| v.parse::<u32>().ok())
+    });
+    let child = if let Some(pid) = resume {
+        resume_engine(pid, &client)?
+    } else {
+        Command::new(&client)
+            .current_dir(client.parent().unwrap())
+            .arg("-workdir")
+            .arg(&dir)
+            .arg("-noupdate")
+            .spawn()?
+            .into()
+    };
+    glass::run(child, &prefs, alpha, resume.is_some())
 }
 fn main() {
     if let Err(e) = run() {
