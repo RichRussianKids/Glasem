@@ -28,15 +28,22 @@ fn desktop() -> Option<RgbImage> {
     limits.max_image_width = Some(16384);
     limits.max_image_height = Some(16384);
     file.limits(limits);
-    Some(file.decode().ok()?.thumbnail(560, 560).into_rgb8())
+    let source = file.decode().ok()?;
+    Some(if source.width().max(source.height()) > 3840 {
+        source.thumbnail(3840, 3840).into_rgb8()
+    } else {
+        source.into_rgb8()
+    })
 }
 
 pub struct Wallpaper {
+    original: RgbImage,
+    small: RgbImage,
     pixels: Vec<u8>,
     info: BITMAPINFO,
 }
 impl Wallpaper {
-    pub fn load() -> Self {
+    pub fn load(radius: u32) -> Self {
         let photo = desktop().unwrap_or_else(|| {
             RgbImage::from_fn(400, 250, |x, y| {
                 let t = (1. - y as f32 / 250.) * (0.62 + 0.38 * x as f32 / 400.);
@@ -47,13 +54,35 @@ impl Wallpaper {
                 ])
             })
         });
-        let (w, h) = photo.dimensions();
-        let blurred = imageops::fast_blur(&photo, w.max(h) as f32 / 64.);
-        let pixels = blurred
+        let scale = 640. / photo.width().max(photo.height()) as f32;
+        let small = imageops::thumbnail(
+            &photo,
+            ((photo.width() as f32 * scale) as u32).max(1),
+            ((photo.height() as f32 * scale) as u32).max(1),
+        );
+        let mut result = Self {
+            original: photo,
+            small,
+            pixels: Vec::new(),
+            info: BITMAPINFO::default(),
+        };
+        result.set_radius(radius);
+        result
+    }
+    pub fn set_radius(&mut self, radius: u32) {
+        let blurred;
+        let source = if radius == 0 {
+            &self.original
+        } else {
+            blurred = imageops::fast_blur(&self.small, radius.min(48) as f32 * 0.4);
+            &blurred
+        };
+        let (w, h) = source.dimensions();
+        self.pixels = source
             .pixels()
             .flat_map(|p| [p[2], p[1], p[0], 255])
             .collect();
-        let info = BITMAPINFO {
+        self.info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: w as i32,
@@ -64,7 +93,6 @@ impl Wallpaper {
             },
             ..Default::default()
         };
-        Self { pixels, info }
     }
     pub fn draw(&self, hwnd: HWND, dc: HDC) {
         unsafe {

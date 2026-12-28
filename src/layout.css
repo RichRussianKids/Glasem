@@ -8,7 +8,7 @@
   --g-radius:clamp(18px,1.35vw,27px);
   --g-tile:rgb(0 0 0 / 31%);
   --g-dim:rgb(255 255 255 / 68%);
-  --g-type:clamp(16px,1.04vw,20px);
+  --g-type:17px;
 }
 html, html body, #page-chats, #main-columns {background:transparent!important}
 body > div[aria-hidden="true"]:has([class*="_CanvasCommon_"]),
@@ -97,7 +97,9 @@ body.has-auth-pages [class*="_themeButton_"] {top:38px!important}
     min-height:0!important;height:0!important;opacity:0;pointer-events:none;
   }
   #column-left .main-search-sidebar-header:has(.btn-menu.active) {opacity:1!important;pointer-events:auto!important;z-index:10}
-  #column-left .main-search-row {margin:clamp(14px,1.08vw,21px) 9% 12px!important;padding:0!important}
+  /* Folded story avatars use the bottom of the search row as their anchor.
+     The lower gap must be part of the measured box. */
+  #column-left .main-search-row {margin:clamp(14px,1.08vw,21px) 9% 0!important;padding:0 0 12px!important}
   #column-left .main-search-row .input-search {margin:0!important;width:100%!important}
   #column-left .main-search-row .input-search-input {
     border:0!important; border-radius:6px!important; background:var(--g-tile)!important;
@@ -158,7 +160,16 @@ body.has-auth-pages [class*="_themeButton_"] {top:38px!important}
   #column-center .topbar .chat-utils {display:flex;align-items:center;justify-content:space-evenly;min-width:clamp(126px,9vw,174px);height:100%;padding-inline:6px;flex-shrink:0}
   #column-center .topbar .btn-icon, #column-center .chat-input-wrapper .btn-icon {color:var(--g-dim)!important}
   #column-center .topbar .btn-icon:hover, #column-center .chat-input-wrapper .btn-icon:hover {color:white!important}
-  #column-center .chat .bubbles {inset:0!important}
+  /* Web K reserves 72/64px in its scroll content plus dynamic offsets
+     for pins, replies, keyboards and multi-line input. Only add the delta
+     between its 48px controls at y=16 and our floating controls. */
+  #column-center .chat .bubbles {
+    inset:calc(var(--g-y) + var(--chat-topbar-height) - 64px) 0 var(--g-bottom)!important;
+  }
+  #column-center .chat .bubbles-scrollable {
+    --bubbles-scrollable-fade-top:calc(68px + var(--pinned-floating-height));
+    --bubbles-scrollable-fade-bottom:58px;
+  }
   #column-center .bubbles-inner {width:var(--g-content)!important;max-width:none!important;margin-inline:auto}
   #column-center .bubble:not(.is-message-empty):not(.is-sticker):not(.is-big-emoji) {
     --message-background-color:var(--g-tile)!important;

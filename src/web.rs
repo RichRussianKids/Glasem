@@ -21,11 +21,18 @@ use windows_sys::{
 };
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
+#[cfg(not(feature = "layout-test"))]
 const CLASS: *const u16 = w!("Glasem.Web.3");
+#[cfg(feature = "layout-test")]
+const CLASS: *const u16 = w!("Glasem.LayoutTest");
 const ACTION: u32 = WM_APP + 66;
+const ZOOM: u32 = WM_APP + 67;
+const BLUR: u32 = WM_APP + 68;
 thread_local! {
     static WALL:RefCell<Option<Wallpaper>>=const{RefCell::new(None)};
     static CUT:Cell<bool>=const{Cell::new(false)};
+    static SCALE: Cell<u32> = const{Cell::new(100)};
+    static RADIUS: Cell<u32> = const{Cell::new(24)};
     static LAST:Cell<(i32,i32,bool,u32)>=const{Cell::new((0,0,false,0))};
 }
 
@@ -48,8 +55,8 @@ fn shape(hwnd: HWND) {
     unsafe {
         let mut r = RECT::default();
         GetClientRect(hwnd, &mut r);
-        let dpi = GetDpiForWindow(hwnd).max(1);
-        let s = dpi as f64 / 96.;
+        let dpi = GetDpiForWindow(hwnd).max(1) * SCALE.get();
+        let s = dpi as f64 / 9600.;
         let w = r.right as f64 / s;
         let split = CUT.get() && w >= 925.;
         let key = (r.right, r.bottom, split, dpi);
@@ -100,7 +107,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 0
             }
             WM_SETTINGCHANGE if wp == SPI_SETDESKWALLPAPER as usize => {
-                WALL.replace(Some(Wallpaper::load()));
+                WALL.replace(Some(Wallpaper::load(RADIUS.get())));
                 InvalidateRect(hwnd, null(), 0);
                 0
             }
@@ -134,6 +141,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         x: a.right - a.left,
                         y: a.bottom - a.top,
                     };
+                }
+                0
+            }
+            BLUR => {
+                if RADIUS.replace(wp as u32) != wp as u32 {
+                    WALL.with_borrow_mut(|wall| {
+                        if let Some(bg) = wall {
+                            bg.set_radius(wp as u32)
+                        }
+                    });
+                    InvalidateRect(hwnd, null(), 0);
                 }
                 0
             }
@@ -176,6 +194,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
+    }
+}
+
+fn setting(message: &str) -> Option<(u32, usize)> {
+    let (key, value) = message.split_once(':')?;
+    let n: usize = value.parse().ok()?;
+    match (key, n) {
+        ("zoom", 70..=130) => Some((ZOOM, n)),
+        ("blur", 0..=48) => Some((BLUR, n)),
+        _ => None,
     }
 }
 
@@ -223,7 +251,7 @@ pub fn run() -> io::Result<()> {
         let scale = GetDpiForSystem() as i32;
         let width = (w * 84 / 100).max(975 * scale / 96).min(w);
         let height = (width * 405 / 1000).max(595 * scale / 96).min(h);
-        WALL.replace(Some(Wallpaper::load()));
+        WALL.replace(Some(Wallpaper::load(RADIUS.get())));
         let hwnd = CreateWindowExW(
             WS_EX_APPWINDOW,
             CLASS,
@@ -253,8 +281,10 @@ pub fn run() -> io::Result<()> {
         });
         std::fs::create_dir_all(&profile)?;
         let mut context = WebContext::new(Some(profile));
-        let script =
-            include_str!("layout.js").replace("/*GLASEM_STYLE*/", include_str!("layout.css"));
+        let script = include_str!("layout.js")
+            .replace("/*GLASEM_STYLE*/", include_str!("layout.css"))
+            .replace("/*GLASEM_EFFECTS*/", include_str!("effects.css"))
+            .replace("/*GLASEM_PREFS*/", include_str!("preferences.js"));
         #[cfg(feature = "layout-test")]
         let script = script.replace("false /*TEST_ONLY*/", "true");
         let builder = WebViewBuilder::new_with_web_context(&mut context)
@@ -281,6 +311,10 @@ pub fn run() -> io::Result<()> {
                 if req.uri().host() != Some("web.telegram.org") && !cfg!(feature = "layout-test") {
                     return;
                 }
+                if let Some((kind, value)) = setting(req.body()) {
+                    PostMessageW(hwnd, kind, value, 0);
+                    return;
+                }
                 let Some(command) = ["close", "min", "max", "drag", "resize", "panels", "solid"]
                     .iter()
                     .position(|v| *v == req.body())
@@ -303,6 +337,13 @@ pub fn run() -> io::Result<()> {
         let _ = view.focus();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.hwnd == hwnd && msg.message == ZOOM {
+                if (70..=130).contains(&msg.wParam) && view.zoom(msg.wParam as f64 / 100.).is_ok() {
+                    SCALE.set(msg.wParam as u32);
+                    shape(hwnd);
+                }
+                continue;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -313,6 +354,16 @@ pub fn run() -> io::Result<()> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn limits_ui_settings() {
+        assert_eq!(super::setting("zoom:90"), Some((super::ZOOM, 90)));
+        assert_eq!(super::setting("blur:0"), Some((super::BLUR, 0)));
+        for bad in [
+            "zoom:0", "zoom:131", "blur:49", "blur:-1", "url:2", "blur:1:2",
+        ] {
+            assert_eq!(super::setting(bad), None);
+        }
+    }
     #[test]
     fn layout_matches_frame() {
         let points = super::columns(1934.);

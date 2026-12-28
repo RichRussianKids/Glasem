@@ -1,0 +1,66 @@
+/* This sheet stays active in both layouts. The plain Telegram mode has
+   no page or chat overrides. The controls remain accessible in either. */
+#glasem-frame {opacity:1;pointer-events:none}
+#glasem-frame > * {pointer-events:auto}
+#glasem-frame button {opacity:0;transition:opacity .15s,background .15s}
+#glasem-frame #glasem-gear {opacity:.78;font:17px "Segoe UI Symbol";border-radius:0 0 10px 10px}
+#glasem-frame:is(:hover,:focus-within) button, #glasem-frame:has([aria-expanded=true]) button {opacity:1}
+#glasem-frame:is(:hover,:focus-within) #glasem-gear {border-bottom-right-radius:0}
+#glasem-settings {
+  color-scheme:dark; box-sizing:border-box; position:fixed; z-index:2147483647;
+  top:34px; right:22px; width:min(312px,54vw); max-height:calc(100vh - 54px); overflow:auto;
+  padding:18px 20px; border-radius:20px; color:#f6f7fa; background:#18202bf5;
+  font:14px/1.35 "Segoe UI Variable Text","Segoe UI",sans-serif;
+  border:1px solid #ffffff24; box-shadow:0 12px 40px #0005;
+}
+#glasem-settings[hidden] {display:none!important}
+#glasem-settings :is(header,footer,label,div) {display:flex;align-items:center;justify-content:space-between;gap:8px}
+#glasem-settings header {font-size:18px;font-weight:600;margin-bottom:14px}
+#glasem-settings button {font:inherit;cursor:pointer;background:transparent;color:inherit;padding:7px 12px;border:0;border-radius:9px}
+#glasem-settings button:is(:hover,:focus-visible) {background:#ffffff18}
+#glasem-settings header button {font-size:22px;line-height:1;padding:3px 8px}
+#glasem-settings div {background:#0003;border-radius:12px;padding:4px;gap:0}
+#glasem-settings div button {flex:1}
+#glasem-settings div [aria-pressed=true] {background:#ffffff23;font-weight:600}
+#glasem-settings label {flex-wrap:wrap;margin-top:18px}
+#glasem-settings output {font-variant-numeric:tabular-nums;color:#bad7ff}
+#glasem-settings input {position:static;appearance:auto;opacity:1;margin:0;cursor:pointer;accent-color:#a6cafe}
+#glasem-settings input[type=range] {width:100%;height:18px}
+#glasem-settings input[type=range]:disabled {opacity:.35;cursor:default}
+#glasem-settings input[type=checkbox] {width:18px;height:18px}
+#glasem-settings footer {margin-top:16px;border-top:1px solid #fff2;padding-top:12px}
+#glasem-settings footer button:last-child {color:#132433;background:#c0dcff;font-weight:600}
+
+/* A backdrop filter samples scrolling content, leaving all foreground text sharp. */
+html.g-frost #column-center :is(.chat-input-wrapper, .topbar-floating-plates .pinned-container, .pinned-message),
+html.g-frost:not(.g-classic) #column-center .topbar :is(.chat-info,.chat-utils),
+html.g-frost #column-left .main-search-row .input-search-input,
+html.g-frost.g-classic #column-center .chat .topbar {
+  backdrop-filter:blur(var(--g-blur)) saturate(115%)!important;
+  background:rgb(8 14 22 / 53%)!important;
+  box-shadow:inset 0 0 0 1px #ffffff09!important;
+}
+html:not(.g-frost):not(.g-classic) #column-center :is(.topbar .chat-info,.topbar .chat-utils,.chat-input-wrapper) {
+  background:rgb(18 24 31 / 94%)!important;
+}
+
+/* Telegram layout, with its own horizontal tabs and normal chat geometry. */
+html.g-classic.g-frost, html.g-classic.g-frost body, html.g-classic.g-frost #page-chats {
+  background:transparent!important;
+}
+html.g-classic.g-frost body > div[aria-hidden=true]:has([class*="_CanvasCommon_"]),
+html.g-classic.g-frost body > div[aria-hidden=true]:has([class*="_SlotActive_"]) {visibility:hidden!important}
+html.g-classic.g-frost #column-left {background:rgb(13 20 30 / 60%)!important}
+html.g-classic.g-frost #column-left .item-main,
+html.g-classic.g-frost #column-left :is(#chatlist-container,.chatlist,.chatlist-cover,.connection-status-bottom,.main-search-sidebar-header,.main-search-row) {
+  background:transparent!important;
+}
+html.g-classic.g-frost #column-left .item-main,
+html.g-classic.g-frost #column-center :is(.topbar,.chat-input-wrapper,.pinned-container) {
+  --primary-text-color:#fff; --secondary-text-color:#d0d6df; --secondary-color:#cdd5de;
+  --surface-color:#202935; --background-color:#19212d;
+  color:#fff;
+}
+html.g-classic.g-frost #column-left .input-search-input,
+html.g-classic.g-frost #column-center .input-message-input {color:white!important;caret-color:white}
+html.g-classic.g-frost #column-center .topbar .btn-icon {color:#e2e8f0!important}

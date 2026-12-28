@@ -3,6 +3,7 @@
       location.href === 'about:blank' && false /*TEST_ONLY*/)) return;
 
   const send = name => window.ipc.postMessage(name);
+  /*GLASEM_PREFS*/
   function mount() {
     const frame = document.createElement('style');
     const style = document.createElement('style');
@@ -10,26 +11,24 @@
     const [colors, chrome, panels] = css.split('/* frame */');
     frame.textContent = chrome;
     style.textContent = colors + panels;
-    document.head.append(frame, style);
+    const glass = document.createElement('style');
+    glass.textContent = `/*GLASEM_EFFECTS*/`;
+    document.head.append(frame, style, glass);
     const bar = document.createElement('div');
     bar.id = 'glasem-frame';
     const drag = document.createElement('div');
     drag.className = 'g-drag';
     drag.onmousedown = e => { if (!e.button) { e.preventDefault(); send(e.detail > 1 ? 'max' : 'drag'); } };
     bar.append(drag);
-    for (const [action, title, symbol] of [['glass','Переключить оформление Glasem','◫'],['min','Свернуть','−'],['max','Развернуть','□'],['close','Закрыть','×']]) {
-      const button = document.createElement('button');
-      button.title = title;
-      button.setAttribute('aria-label', title);
-      button.textContent = symbol;
-      button.onclick = () => {
-        if (action !== 'glass') return send(action);
-        style.disabled = !style.disabled;
-        rail.hidden = style.disabled;
-        button.setAttribute('aria-pressed',String(!style.disabled));
-        update();
-      };
-      bar.append(button);
+    function addControls() {
+      for (const [action, title, symbol] of [['min','Свернуть','−'],['max','Развернуть','□'],['close','Закрыть','×']]) {
+        const button = document.createElement('button');
+        button.title = title;
+        button.setAttribute('aria-label', title);
+        button.textContent = symbol;
+        button.onclick = () => send(action);
+        bar.append(button);
+      }
     }
     const grip = document.createElement('div');
     grip.id = 'glasem-resize';
@@ -92,7 +91,27 @@
       }
       Array.from(folders.children).forEach((el,i) => el.classList.toggle('selected', !!tabs[i]?.classList.contains('active')));
     };
-    update();
+    let scale, radius, timer;
+    preferences(bar, state => {
+      style.disabled = state.layout === 'classic';
+      rail.hidden = style.disabled;
+      const html = document.documentElement;
+      html.classList.toggle('g-classic',style.disabled);
+      html.classList.toggle('g-frost',state.enabled);
+      html.style.setProperty('--g-blur',state.blur+'px');
+      if (state.zoom !== scale) {
+        scale = state.zoom;
+        send('zoom:'+scale);
+      }
+      const n = state.enabled ? state.blur : 0;
+      if (n !== radius) {
+        radius = n;
+        clearTimeout(timer);
+        timer = setTimeout(()=>send('blur:'+radius),60);
+      }
+      update();
+    });
+    addControls();
     window.addEventListener('resize', update);
     setInterval(update, 350);
   }
