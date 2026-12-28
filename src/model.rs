@@ -42,6 +42,10 @@ impl LayoutMode {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub filter_zalgo: bool,
+    pub private_reactions: bool,
+    pub group_reactions: bool,
+    pub channel_reactions: bool,
     pub layout: LayoutMode,
     pub zoom: u8,
     pub curve: u8,
@@ -90,6 +94,10 @@ impl Default for Settings {
             dim_deleted: true,
             show_attach: true,
             hide_all: false,
+            filter_zalgo: false,
+            private_reactions: true,
+            group_reactions: true,
+            channel_reactions: true,
             offline: false,
             save_bots: false,
             mark_after_send: false,
@@ -127,6 +135,8 @@ pub struct Chat {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Bubble {
+    #[serde(skip)]
+    pub reactions: String,
     #[serde(default)]
     pub seconds: String,
     #[serde(default)]
@@ -157,6 +167,49 @@ impl Draft {
         (!self.text.trim().is_empty() || self.file.is_some())
             && self.text.encode_utf16().count() <= if self.file.is_some() { 1024 } else { 4096 }
     }
+}
+impl Settings {
+    pub fn show_reactions(&self, chat: &Chat) -> bool {
+        if chat.channel {
+            self.channel_reactions
+        } else if chat.group {
+            self.group_reactions
+        } else {
+            self.private_reactions
+        }
+    }
+    pub fn display<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        use std::sync::LazyLock;
+        static STACK: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(r"[\p{Mn}\p{Me}&&[^\u{fe00}-\u{fe0f}]]{4,}").unwrap()
+        });
+        if self.filter_zalgo {
+            STACK.replace_all(text, "")
+        } else {
+            text.into()
+        }
+    }
+}
+#[test]
+fn display_preferences() {
+    let mut prefs = Settings {
+        filter_zalgo: true,
+        group_reactions: false,
+        ..Default::default()
+    };
+    let text = "Й и\u{306} ❤️ 👨‍👧 a\u{301}\u{301}\u{302}\u{303}";
+    assert_eq!(prefs.display(text), "Й и\u{306} ❤️ 👨‍👧 a");
+    prefs.filter_zalgo = false;
+    assert_eq!(prefs.display(text), text);
+    assert!(prefs.show_reactions(&Chat::default()));
+    assert!(!prefs.show_reactions(&Chat {
+        group: true,
+        ..Default::default()
+    }));
+    assert!(prefs.show_reactions(&Chat {
+        channel: true,
+        ..Default::default()
+    }));
 }
 pub fn snippet(text: &str, n: usize) -> String {
     let mut chars = text.chars();
@@ -219,6 +272,11 @@ pub fn demo() -> (Vec<Chat>, Vec<Bubble>) {
         time: time.into(),
         day: "Сегодня".into(),
         photo: i == 3,
+        reactions: if i == 3 {
+            "❤  2     👍  1".into()
+        } else {
+            String::new()
+        },
         ..Default::default()
     })
     .collect();

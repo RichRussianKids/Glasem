@@ -15,6 +15,22 @@ use grammers_client::{
 };
 use grammers_session::{Session, updates::UpdatesLike};
 use grammers_session::{storages::MemorySession, types::PeerRef};
+
+fn parse_app(id: &str, hash: &str) -> Result<(i32, String)> {
+    let id = id.trim().parse::<i32>().unwrap_or_default();
+    let hash = hash.trim();
+    ensure!(
+        id > 0 && hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Эта сборка Glasem не настроена для входа в Telegram. Обратитесь к разработчику."
+    );
+    Ok((id, hash.to_owned()))
+}
+fn app_credentials() -> Result<(i32, String)> {
+    parse_app(
+        option_env!("TELEGRAM_API_ID").unwrap_or_default(),
+        option_env!("TELEGRAM_API_HASH").unwrap_or_default(),
+    )
+}
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     collections::HashMap,
@@ -27,10 +43,10 @@ pub enum Request {
     Mark(i64, bool),
     Offline,
     Restore,
-    Qr(i32, String),
+    Qr,
     PollQr,
     CancelQr,
-    Login(i32, String, String),
+    Login(String),
     Code(String),
     Password(String),
     Logout,
@@ -44,6 +60,7 @@ pub enum Event {
     Status(bool),
     Qr(qrcode::QrCode, i32),
     Waiting,
+    SignedOut,
     Login,
     Code,
     Password,
@@ -135,7 +152,7 @@ struct Worker {
     avatar_tx: Option<UnboundedSender<(i64, Peer)>>,
     avatar_task: Option<tokio::task::JoinHandle<()>>,
     avatars: std::collections::HashSet<i64>,
-    qr: Option<(String, i32)>,
+    qr: Option<i32>,
     updates: Option<tokio::sync::mpsc::Receiver<grammers_session::updates::UpdatesLike>>,
     listener: Option<tokio::task::JoinHandle<()>>,
     client: Option<Client>,
@@ -160,13 +177,19 @@ impl Drop for Worker {
     }
 }
 impl Worker {
-    async fn qr_token(&mut self, hash: String) -> Result<Event> {
+    async fn begin_qr(&mut self) -> Result<Event> {
+        let (id, _) = app_credentials()?;
+        self.connect(id, MemorySession::default());
+        self.qr_token().await
+    }
+    async fn qr_token(&mut self) -> Result<Event> {
+        let (_, hash) = app_credentials()?;
         use tl::enums::auth::LoginToken as Token;
         let client = self.client()?;
         let mut token = client
             .invoke(&tl::functions::auth::ExportLoginToken {
                 api_id: self.api_id,
-                api_hash: hash.clone(),
+                api_hash: hash,
                 except_ids: vec![],
             })
             .await;
@@ -180,10 +203,13 @@ impl Worker {
         match token {
             Ok(Token::Token(t)) => {
                 let url = format!("tg://login?token={}", URL_SAFE_NO_PAD.encode(t.token));
-                self.qr = Some((hash, t.expires));
+                self.qr = Some(t.expires);
                 Ok(Event::Qr(qrcode::QrCode::new(url)?, t.expires))
             }
             Ok(Token::Success(_)) => self.persist().await,
+            Err(e) if e.is("API_ID_PUBLISHED_FLOOD") || e.is("API_ID_INVALID") => {
+                bail!("Telegram отклонил регистрацию приложения Glasem. Сообщите разработчику.")
+            }
             Ok(Token::MigrateTo(_)) => bail!("Повторите вход по QR"),
             Err(e) if e.is("SESSION_PASSWORD_NEEDED") => {
                 let info = client
@@ -315,47 +341,42 @@ impl Worker {
                 }
                 Ok(Event::Marked(id, read))
             }
-            Request::Qr(id, hash) => {
-                ensure!(
-                    id > 0 && hash.len() == 32 && hash.bytes().all(|c| c.is_ascii_hexdigit()),
-                    "Проверьте API ID и API Hash"
-                );
-                self.connect(id, MemorySession::default());
-                self.qr_token(hash).await
-            }
+            Request::Qr => self.begin_qr().await,
             Request::CancelQr => {
                 *self = Self::default();
                 Ok(Event::Login)
             }
             Request::PollQr => {
-                let (hash, expires) = self.qr.clone().context("Запросите новый QR-код")?;
+                let expires = self.qr.context("Запросите новый QR-код")?;
                 let mut refresh = Local::now().timestamp() >= i64::from(expires);
                 let rx = self.updates.as_mut().context("Соединение прервано")?;
-                while let Ok(update) = rx.try_recv() {
-                    refresh |= login_update(&update);
+                loop {
+                    use tokio::sync::mpsc::error::TryRecvError;
+                    match rx.try_recv() {
+                        Ok(update) => refresh |= login_update(&update),
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => return self.begin_qr().await,
+                    }
                 }
                 if refresh {
-                    self.qr_token(hash).await
+                    self.qr_token().await
                 } else {
                     Ok(Event::Waiting)
                 }
             }
             Request::Restore => {
                 let Some((id, s)) = storage::load()? else {
-                    return Ok(Event::Login);
+                    return self.begin_qr().await;
                 };
                 let client = self.connect(id, s);
                 if client.is_authorized().await? {
                     return self.ready().await;
                 }
                 storage::clear()?;
-                Ok(Event::Login)
+                self.begin_qr().await
             }
-            Request::Login(id, hash, phone) => {
-                ensure!(
-                    id > 0 && hash.len() == 32 && hash.bytes().all(|c| c.is_ascii_hexdigit()),
-                    "Проверьте API ID и API Hash"
-                );
+            Request::Login(phone) => {
+                let (id, hash) = app_credentials()?;
                 ensure!(
                     phone.starts_with('+')
                         && (8..=16).contains(&phone.len())
@@ -382,10 +403,7 @@ impl Worker {
                 }
             }
             Request::Password(pass) => {
-                let p = self
-                    .password
-                    .take()
-                    .context("Повторите вход с номера телефона")?;
+                let p = self.password.take().context("Повторите вход по QR-коду")?;
                 match self.client()?.check_password(p, pass.as_bytes()).await {
                     Ok(_) => self.persist().await,
                     Err(SignInError::InvalidPassword(p)) => {
@@ -399,7 +417,7 @@ impl Worker {
                 self.client()?.sign_out().await?;
                 *self = Self::default();
                 storage::clear()?;
-                Ok(Event::Login)
+                Ok(Event::SignedOut)
             }
             Request::Dialogs(n) => {
                 if self.filter_time.is_none_or(|t| t.elapsed().as_secs() > 120) {
@@ -604,6 +622,47 @@ fn recognizes_qr_confirmation() {
         tl::enums::Updates::TooLong
     )));
 }
+fn reaction_summary(counts: &[tl::enums::ReactionCount]) -> String {
+    use tl::enums::{Reaction, ReactionCount::Count};
+    counts
+        .iter()
+        .filter_map(|Count(c)| {
+            if c.count <= 0 {
+                return None;
+            }
+            let icon = match &c.reaction {
+                Reaction::Empty => return None,
+                Reaction::Emoji(e) => e.emoticon.as_str(),
+                Reaction::CustomEmoji(_) => "✦",
+                Reaction::Paid => "★",
+            };
+            Some(format!("{icon}  {}", c.count))
+        })
+        .collect::<Vec<_>>()
+        .join("     ")
+}
+#[test]
+fn reaction_counts() {
+    use tl::enums::{Reaction, ReactionCount::Count};
+    let row = |reaction, count| {
+        Count(tl::types::ReactionCount {
+            chosen_order: None,
+            reaction,
+            count,
+        })
+    };
+    let counts = [
+        row(Reaction::Empty, 1),
+        row(
+            Reaction::Emoji(tl::types::ReactionEmoji {
+                emoticon: "❤".into(),
+            }),
+            3,
+        ),
+        row(Reaction::Paid, 0),
+    ];
+    assert_eq!(reaction_summary(&counts), "❤  3");
+}
 fn bubble(m: &Message) -> Bubble {
     let date = DateTime::from_timestamp(m.date().as_second(), 0)
         .unwrap_or_default()
@@ -624,6 +683,14 @@ fn bubble(m: &Message) -> Bubble {
     Bubble {
         seconds: date.format("%S").to_string(),
         pinned: m.pinned(),
+        reactions: match &m.raw {
+            tl::enums::Message::Message(raw) => raw
+                .reactions
+                .as_ref()
+                .map(|tl::enums::MessageReactions::Reactions(r)| reaction_summary(&r.results))
+                .unwrap_or_default(),
+            _ => String::new(),
+        },
         retainable: matches!(&m.raw,tl::enums::Message::Message(raw)
             if !raw.noforwards && raw.ttl_period.is_none() && raw.media.is_none() && !raw.message.is_empty()),
         deleted: false,
@@ -636,5 +703,40 @@ fn bubble(m: &Message) -> Bubble {
         photo: m.photo().is_some(),
         edited: m.edit_date().is_some(),
         reply: m.reply_to_message_id(),
+    }
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::*;
+    #[test]
+    fn config_validation() {
+        let hash = "a".repeat(32);
+        assert!(parse_app("0", &hash).is_err());
+        assert!(parse_app("1", "").is_err());
+        assert!(parse_app("1", &"z".repeat(32)).is_err());
+        assert!(parse_app(" 1 ", &hash).is_ok());
+    }
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "requires explicit Telegram test configuration"]
+    async fn qr_handshake() {
+        app_credentials().expect("Telegram application configuration required");
+        let mut w = Worker::default();
+        let ghost = AtomicBool::new(true);
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            w.handle(Request::Qr, &ghost),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(
+            matches!(response,Event::Qr(_,expires) if i64::from(expires)>Local::now().timestamp())
+        );
+        assert!(matches!(
+            w.handle(Request::CancelQr, &ghost).await,
+            Ok(Event::Login)
+        ));
+        assert!(w.qr.is_none());
     }
 }

@@ -122,7 +122,7 @@ impl Glasem {
                 }) {
                     ui.add_space(10.);
                     let mid = pin.id;
-                    let text = snippet(&pin.text, 75);
+                    let text = snippet(&self.prefs.display(&pin.text), 75);
                     Frame::NONE
                         .fill(tint(12, 21, 35, 135))
                         .corner_radius(14)
@@ -273,9 +273,11 @@ impl Glasem {
                                                 ui.spacing_mut().item_spacing.y = 3.;
                                                 if chat.group && !m.own && !m.sender.is_empty() {
                                                     ui.label(
-                                                        RichText::new(&m.sender)
-                                                            .font(font(14., true))
-                                                            .color(MINT),
+                                                        RichText::new(
+                                                            self.prefs.display(&m.sender),
+                                                        )
+                                                        .font(font(14., true))
+                                                        .color(MINT),
                                                     );
                                                 }
                                                 if m.deleted {
@@ -292,7 +294,7 @@ impl Glasem {
                                                     ui.label(
                                                         RichText::new(format!(
                                                             "│  {}",
-                                                            snippet(quote, 48)
+                                                            snippet(&self.prefs.display(quote), 48)
                                                         ))
                                                         .size(13.)
                                                         .color(MINT),
@@ -322,11 +324,24 @@ impl Glasem {
                                                 {
                                                     ui.add(
                                                         Label::new(
-                                                            RichText::new(&m.text)
-                                                                .size(self.prefs.size)
-                                                                .color(INK),
+                                                            RichText::new(
+                                                                self.prefs.display(&m.text),
+                                                            )
+                                                            .size(self.prefs.size)
+                                                            .color(INK),
                                                         )
                                                         .wrap(),
+                                                    );
+                                                }
+                                                if !m.deleted
+                                                    && !m.reactions.is_empty()
+                                                    && self.prefs.show_reactions(&chat)
+                                                {
+                                                    ui.add_space(3.);
+                                                    ui.label(
+                                                        RichText::new(&m.reactions)
+                                                            .size(14.)
+                                                            .color(MINT),
                                                     );
                                                 }
                                                 let time = format!(

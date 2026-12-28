@@ -23,6 +23,8 @@ fn pixel(x: f32, y: f32) -> [u8; 4] {
 }
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=TELEGRAM_API_ID");
+    println!("cargo:rerun-if-env-changed=TELEGRAM_API_HASH");
     let sizes = [16u32, 24, 32, 48, 64, 128, 256];
     let mut buffer = vec![0, 0, 1, 0, sizes.len() as u8, 0];
     let mut data = Vec::new();

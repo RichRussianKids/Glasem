@@ -139,7 +139,10 @@ impl Glasem {
                 ui.label("Нажмите «Подключить устройство» и отсканируйте код.");
             });
             ui.vertical_centered(|ui| {
-                if ui.add_enabled(!busy, Button::new("Назад")).clicked() {
+                if ui
+                    .add_enabled(!busy, Button::new("Войти по номеру телефона"))
+                    .clicked()
+                {
                     self.request(Request::CancelQr);
                 }
             });
@@ -171,7 +174,7 @@ impl Glasem {
                             Stage::Restore => {
                                 if busy {
                                     ui.spinner();
-                                    ui.label("Проверяем сеанс…");
+                                    ui.label("Подключаемся к Telegram…");
                                 } else if action(ui, "Повторить подключение", true)
                                 {
                                     self.request(Request::Restore);
@@ -182,27 +185,7 @@ impl Glasem {
                                 return;
                             }
                             Stage::Login => {
-                                ui.hyperlink_to(
-                                    "Получить API ID и API Hash ↗",
-                                    "https://my.telegram.org/apps",
-                                );
-                                ui.add_space(12.);
-                                submit |= field(ui, &mut a.id, "API ID", false);
-                                submit |= field(ui, &mut a.hash, "API Hash", true);
-                                if a.phone_login {
-                                    submit |=
-                                        field(ui, &mut a.phone, "Телефон с кодом страны", false);
-                                }
-                                if ui
-                                    .link(if a.phone_login {
-                                        "Войти по QR-коду"
-                                    } else {
-                                        "Войти по номеру телефона"
-                                    })
-                                    .clicked()
-                                {
-                                    a.phone_login = !a.phone_login;
-                                }
+                                submit = field(ui, &mut a.phone, "Телефон с кодом страны", false);
                             }
                             Stage::Code => {
                                 ui.label("Введите полученный код подтверждения");
@@ -220,8 +203,6 @@ impl Glasem {
                             ui,
                             if busy {
                                 "Подключение…"
-                            } else if login && !a.phone_login {
-                                "Показать QR-код"
                             } else if login {
                                 "Получить код"
                             } else {
@@ -231,15 +212,9 @@ impl Glasem {
                         );
                         if !busy && (click || submit) {
                             let req = match a.stage {
-                                Stage::Login if !a.phone_login => Request::Qr(
-                                    a.id.trim().parse().unwrap_or_default(),
-                                    a.hash.trim().into(),
-                                ),
-                                Stage::Login => Request::Login(
-                                    a.id.trim().parse().unwrap_or_default(),
-                                    a.hash.trim().into(),
-                                    a.phone.replace([' ', '-', '(', ')'], ""),
-                                ),
+                                Stage::Login => {
+                                    Request::Login(a.phone.replace([' ', '-', '(', ')'], ""))
+                                }
                                 Stage::Code => Request::Code(a.code.trim().into()),
                                 _ => Request::Password(std::mem::take(&mut a.password)),
                             };
@@ -247,26 +222,11 @@ impl Glasem {
                         }
                         ui.add_space(5.);
                         if ui
-                            .add_enabled(
-                                !busy,
-                                Button::new(if login {
-                                    "Посмотреть демо без входа"
-                                } else {
-                                    "Начать заново"
-                                })
-                                .frame(false),
-                            )
+                            .add_enabled(!busy, Button::new("Войти по QR-коду").frame(false))
                             .clicked()
                         {
-                            if login {
-                                self.demo()
-                            } else {
-                                self.account = Account {
-                                    stage: Stage::Login,
-                                    ..Default::default()
-                                };
-                                self.error.clear();
-                            }
+                            self.account = Account::default();
+                            self.request(Request::Qr);
                         }
                     });
                 });
@@ -414,6 +374,13 @@ impl Glasem {
                 ui.separator();ui.strong("Чаты и сообщения");
                 save|=ui.checkbox(&mut self.prefs.show_id,"Показывать ID собеседника").changed();
                 save|=ui.checkbox(&mut self.prefs.seconds,"Секунды во времени сообщений").changed();
+                save|=ui.checkbox(&mut self.prefs.filter_zalgo,"Убирать нагромождения знаков (Zalgo)").changed();
+                ui.horizontal_wrapped(|ui|{
+                    ui.label("Реакции");
+                    save|=ui.checkbox(&mut self.prefs.private_reactions,"Личные").changed();
+                    save|=ui.checkbox(&mut self.prefs.group_reactions,"Группы").changed();
+                    save|=ui.checkbox(&mut self.prefs.channel_reactions,"Каналы").changed();
+                });
                 save|=ui.checkbox(&mut self.prefs.show_attach,"Кнопка вложений").changed();
                 if ui.checkbox(&mut self.prefs.hide_all,"Скрыть папку «Все»").changed(){
                     if self.prefs.hide_all&&self.account.filter==0 {self.account.filter=1;}
@@ -572,7 +539,7 @@ impl Glasem {
                         true,
                         INK,
                     );
-                    let short = snippet(&chat.preview, 64);
+                    let short = snippet(&self.prefs.display(&chat.preview), 64);
                     let preview = if self.prefs.streamer
                         || filtered(
                             self.pattern.as_ref(),

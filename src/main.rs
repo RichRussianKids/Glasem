@@ -85,11 +85,8 @@ struct Account {
     folders: Vec<(usize, String)>,
     avatars: HashMap<i64, TextureHandle>,
     qr: Option<(qrcode::QrCode, i32)>,
-    phone_login: bool,
     archive: archive::Archive,
     stage: Stage,
-    id: String,
-    hash: String,
     phone: String,
     code: String,
     password: String,
@@ -269,7 +266,6 @@ impl Glasem {
                 }
                 Event::Qr(code, expires) => {
                     self.account.stage = Stage::Qr;
-                    self.account.hash.clear();
                     self.account.qr = Some((code, expires));
                     self.next_sync = Instant::now() + Duration::from_millis(650);
                 }
@@ -277,10 +273,15 @@ impl Glasem {
                 Event::Error(e) => {
                     if self.account.stage == Stage::Qr {
                         self.account.qr = None;
-                        self.account.stage = Stage::Login;
+                        self.account.stage = Stage::Restore;
                     }
                     self.error = e;
                     self.next_sync = Instant::now() + Duration::from_secs(30);
+                }
+                Event::SignedOut => {
+                    self.settings = false;
+                    self.account = Account::default();
+                    self.request(Request::Qr);
                 }
                 Event::Login => {
                     self.account = Account {
@@ -290,7 +291,6 @@ impl Glasem {
                     self.settings = false;
                 }
                 Event::Code => {
-                    self.account.hash.clear();
                     self.account.stage = Stage::Code;
                 }
                 Event::Password => {
