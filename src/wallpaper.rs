@@ -94,7 +94,7 @@ impl Wallpaper {
             ..Default::default()
         };
     }
-    pub fn draw(&self, hwnd: HWND, dc: HDC) {
+    fn placement(&self, hwnd: HWND) -> [i32; 4] {
         unsafe {
             let mut monitor = MONITORINFO {
                 cbSize: size_of::<MONITORINFO>() as _,
@@ -113,12 +113,42 @@ impl Wallpaper {
                 .max((area.bottom - area.top) as f64 / h as f64);
             let dw = (scale * w as f64).ceil() as i32;
             let dh = (scale * h as f64).ceil() as i32;
+            [
+                (area.left + area.right - dw) / 2 - origin.x,
+                (area.top + area.bottom - dh) / 2 - origin.y,
+                dw.max(1),
+                dh.max(1),
+            ]
+        }
+    }
+    pub fn edge_sampler(&self, hwnd: HWND, tint: u32) -> impl Fn(i32, i32) -> [u8; 3] + '_ {
+        let [left, top, dw, dh] = self.placement(hwnd);
+        let width = self.info.bmiHeader.biWidth;
+        let height = -self.info.bmiHeader.biHeight;
+        let [strength, red, green, blue] = tint.to_be_bytes();
+        move |x, y| {
+            let col = ((x - left) * width / dw).clamp(0, width - 1);
+            let row = ((y - top) * height / dh).clamp(0, height - 1);
+            let index = ((row * width + col) * 4) as usize;
+            let blend = |i: usize, base: u32, color: u8| {
+                let bg = (self.pixels[index + i] as u32 * 76 + base * 24) / 100;
+                let weight = strength.min(80) as u32;
+                ((bg * (100 - weight) + (color as u32) * weight) / 100) as u8
+            };
+            [blend(2, 5, red), blend(1, 9, green), blend(0, 13, blue)]
+        }
+    }
+    pub fn draw(&self, hwnd: HWND, dc: HDC) {
+        let [left, top, dw, dh] = self.placement(hwnd);
+        let w = self.info.bmiHeader.biWidth;
+        let h = -self.info.bmiHeader.biHeight;
+        unsafe {
             SetStretchBltMode(dc, HALFTONE);
             SetBrushOrgEx(dc, 0, 0, std::ptr::null_mut());
             StretchDIBits(
                 dc,
-                (area.left + area.right - dw) / 2 - origin.x,
-                (area.top + area.bottom - dh) / 2 - origin.y,
+                left,
+                top,
                 dw,
                 dh,
                 0,

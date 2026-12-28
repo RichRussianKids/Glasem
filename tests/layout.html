@@ -22,7 +22,8 @@ body{margin:0;color:white;font:15px "Segoe UI"}
 </style>
 <body>
 <div id="page-chats"><div id="main-columns">
-<div id="column-left"><div class="item-main">
+<div id="column-left" class="is-collapsed"><div class="item-main">
+<div class="main-search-sidebar-header"><button class="sidebar-tools-button is-visible" aria-label="Меню"></button></div>
 <div class="main-search-row"><div class="input-search"><input class="input-search-input" placeholder="Search"></div></div>
 <div class="stories-list"><div style="--progress:1;position:absolute;top:8px;right:42%"><div class="avatar" style="width:28px"></div></div></div>
 <ul class="chatlist">
@@ -52,16 +53,35 @@ window.addEventListener('load', () => {
     const gap = Math.round(box('.chat-input-wrapper').top-box('.is-in .bubble-content').bottom);
     const filter = getComputedStyle(get(classic ? '.topbar' : '.chat-info')).backdropFilter;
     document.title = 'Glasem · Layout test · ' + (classic ? 'classic' : 'gap='+gap) +
-      ' · ' + filter + ' · ' + innerWidth + 'px' + ' · ' + document.documentElement.dataset.gLayout +
+      ' · ' + filter + ' · ' + innerWidth + 'px' + ' · ' + document.documentElement.dataset.gLayout + result +
       ' · avatar delta ' + Math.round(box('.stories-list .avatar').top+14-box('input').top-box('input').height/2);
   };
   const observer=new ResizeObserver(update);
   observer.observe(document.body);
   observer.observe(get('#column-center'));
-  setTimeout(()=>{
+  let result='';
+  const trigger=get('.sidebar-tools-button');
+  trigger.onclick=()=>trigger.classList.toggle('menu-open');
+  setTimeout(async ()=>{
     const config=get('#glasem-settings');
-    const mode=config.querySelector('button[aria-label="Аватары и папки снизу"]');
-    mode.click();
+    const shapes=new Set();
+    for (const mode of config.querySelectorAll('section>div button')) {
+      mode.click();
+      await new Promise(resolve=>setTimeout(resolve,150));
+      const {x,y,width,height}=box('#column-left');
+      shapes.add([x,y,width,height,box('#glasem-rail').x].map(Math.round).join(','));
+    }
+    const rect=trigger.getBoundingClientRect();
+    const hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+    if(hit===trigger) hit.click();
+    await new Promise(resolve=>setTimeout(resolve,450));
+    result=' · layouts '+shapes.size+' · menu '+(rect.y>innerHeight/2 && trigger.matches('.menu-open'));
+    trigger.classList.remove('menu-open');
+    const gear=box('#glasem-gear');
+    document.elementFromPoint(gear.x+gear.width/2,gear.y+gear.height/2)?.click();
+    config.querySelector('nav button:last-child').click();
+    result+=' · ayu '+(config.querySelector('button[aria-label="Режим призрака"]').offsetWidth>0);
+    update();
     requestAnimationFrame(()=>{
       if (innerWidth>=925 && (box('.chat-input-wrapper').bottom>box('#column-center').bottom ||
           box('#column-center').bottom>box('#glasem-rail').top ||
@@ -70,7 +90,7 @@ window.addEventListener('load', () => {
         observer.disconnect();
       }
     });
-  },100);
+  },600);
   new MutationObserver(update).observe(get('.stories-list div'),{attributes:true});
   new MutationObserver(update).observe(document.documentElement,{attributes:true});
   update();

@@ -64,9 +64,34 @@ function preferences(bar, change) {
   };
   const swap = () => { state.layout = state.layout==='panels' ? 'classic' : 'panels'; commit(); };
   const switcher = button(bar,'Сменить раскладку','◫',swap);
-  const title = el(pane,'header','Оформление');
+  const title = el(pane,'header','Glasem');
   button(title,'Закрыть настройки','×',toggle);
-  const modes = el(pane,'div');
+  const pages=el(pane,'nav');
+  const appearance=el(pane,'section');
+  const ayu=el(pane,'section');
+  const page=isAyu=>{
+    appearance.hidden=isAyu;
+    ayu.hidden=!isAyu;
+    webTab.setAttribute('aria-pressed',String(!isAyu));
+    ayuTab.setAttribute('aria-pressed',String(isAyu));
+    pane.scrollTop=0;
+  };
+  const webTab=button(pages,'Оформление','Оформление',()=>page(false));
+  const ayuTab=button(pages,'Настройки AyuGram','AyuGram ↗',()=>page(true));
+  page(false);
+  el(ayu,'strong','Функции AyuGram');
+  el(ayu,'small','Откроется отдельное окно AyuGram. При первом запуске войдите в аккаунт. Эти функции работают только там.');
+  for (const [command,label] of [['ghost','Режим призрака'],['deleted','Сохранение удалённых сообщений'],['edits','История изменений'],['settings','Все настройки AyuGram']]) {
+    button(ayu,label,label+' ↗',e=>{
+      if (e.isTrusted) send('ayu-'+command);
+    });
+  }
+  el(ayu,'small','Сохранение действует с момента включения. Уже удалённые сообщения восстановить нельзя.');
+  const modes = el(appearance,'div');
+  const narrow = el(appearance,'small','Для раскладок Glasem расширьте окно или уменьшите масштаб.');
+  const checkWidth = () => narrow.style.display = innerWidth < 925 ? 'block' : 'none';
+  window.addEventListener('resize', checkWidth);
+  checkWidth();
   const layout = {
     panels:button(modes,'Три панели','Glasem',()=>{ state.layout='panels'; commit(); }),
     classic:button(modes,'Обычная раскладка Telegram','Telegram',()=>{ state.layout='classic'; commit(); }),
@@ -76,7 +101,7 @@ function preferences(bar, change) {
     compact:button(modes,'Аватары и папки снизу','Компакт',()=>{state.layout='compact';commit();})
   };
   const range = (caption,min,max,step) => {
-    const row = el(pane,'label',caption);
+    const row = el(appearance,'label',caption);
     const value = el(row,'output');
     const input = el(row,'input');
     input.type='range';
@@ -92,26 +117,26 @@ function preferences(bar, change) {
   zoom.onchange=()=>{ state.zoom=Number(zoom.value); commit(); };
   const [corners,curve]=range('Скругление углов',0,40,1);
   corners.oninput=()=>{state.corners=Number(corners.value);commit();};
-  const label = el(pane,'label');
+  const label = el(appearance,'label');
   const enabledLabel=el(label,'span');
   const enabled = el(label,'input');
   enabled.type='checkbox';
   enabled.onchange=()=>{ state.enabled=enabled.checked; commit(); };
   const [radius,pixels] = range('Сила размытия',1,48,1);
   radius.oninput=()=>{ state.blur=Number(radius.value); commit(); };
-  const color=el(el(pane,'label','Tint · цвет стекла'),'input');
+  const color=el(el(appearance,'label','Tint · цвет стекла'),'input');
   color.type='color';
   color.oninput=()=>{state.color=color.value;if (!state.tint) state.tint=25;commit();};
   const [tint,tintText]=range('Интенсивность',0,80,1);
   tint.oninput=()=>{state.tint=Number(tint.value);commit();};
-  const updates=el(el(pane,'label','Автообновление Glasem'),'input');
+  const updates=el(el(appearance,'label','Автообновление Glasem'),'input');
   updates.type='checkbox';
   updates.onchange=()=>{state.auto=updates.checked;commit();};
-  const status=el(pane,'small');
+  const status=el(appearance,'small');
   status.id='glasem-update-status';
   status.setAttribute('role','status');
-  el(pane,'small','При запуске проверяет GitHub. Установка при выходе.');
-  const footer = el(pane,'footer');
+  el(appearance,'small','При запуске проверяет GitHub. Установка при выходе.');
+  const footer = el(appearance,'footer');
   button(footer,'Сбросить настройки','Сбросить',()=>{ Object.assign(state,defaults); commit(); });
   button(footer,'Готово','Готово',toggle);
   window.addEventListener('pointerdown', e => {
@@ -124,5 +149,6 @@ function preferences(bar, change) {
       e.preventDefault(); e.stopPropagation(); toggle(); gear.focus();
     }
   },true);
+  button(ayu,'Закрыть настройки AyuGram','Готово',toggle);
   commit();
 }

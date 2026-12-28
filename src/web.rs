@@ -28,10 +28,12 @@ const CLASS: *const u16 = w!("Glasem.LayoutTest");
 pub(super) const ACTION: u32 = WM_APP + 66;
 const ZOOM: u32 = WM_APP + 67;
 const CURVE: u32 = WM_APP + 69;
+const TINT: u32 = WM_APP + 70;
 const BLUR: u32 = WM_APP + 68;
 thread_local! {
     static WALL:RefCell<Option<Wallpaper>>=const{RefCell::new(None)};
     static CORNERS:Cell<u32>=const{Cell::new(22)};
+    static WASH:Cell<u32>=const{Cell::new(0)};
 static CUT:Cell<usize>=const{Cell::new(0)};
     static SCALE: Cell<u32> = const{Cell::new(100)};
     static RADIUS: Cell<u32> = const{Cell::new(24)};
@@ -85,7 +87,18 @@ fn shape(hwnd: HWND) {
             ],
             _ => vec![[0, 0, end, h]],
         };
-        crate::edges::apply(hwnd, end, h, &panes, px(CORNERS.get() as f64));
+        WALL.with_borrow(|slot| {
+            if let Some(bg) = slot {
+                crate::edges::apply(
+                    hwnd,
+                    end,
+                    h,
+                    &panes,
+                    px(CORNERS.get() as f64),
+                    bg.edge_sampler(hwnd, WASH.get()),
+                );
+            }
+        });
     }
 }
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -109,7 +122,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             WM_SETTINGCHANGE if wp == SPI_SETDESKWALLPAPER as usize => {
                 WALL.replace(Some(Wallpaper::load(RADIUS.get())));
+                LAST.set((0, 0, 0, 0));
+                shape(hwnd);
                 InvalidateRect(hwnd, null(), 0);
+                0
+            }
+            WM_EXITSIZEMOVE | TINT => {
+                if msg == TINT {
+                    WASH.set(wp as u32);
+                }
+                LAST.set((0, 0, 0, 0));
+                shape(hwnd);
                 0
             }
             WM_SIZE | WM_MOVE => {
@@ -158,6 +181,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             bg.set_radius(wp as u32)
                         }
                     });
+                    LAST.set((0, 0, 0, 0));
+                    shape(hwnd);
                     InvalidateRect(hwnd, null(), 0);
                 }
                 0
@@ -210,6 +235,7 @@ fn setting(message: &str) -> Option<(u32, usize)> {
     match (key, n) {
         ("zoom", 70..=130) => Some((ZOOM, n)),
         ("corners", 0..=40) => Some((CURVE, n)),
+        ("tint", 0..=0x50ffffff) => Some((TINT, n)),
         ("blur", 0..=48) => Some((BLUR, n)),
         _ => None,
     }
@@ -295,6 +321,7 @@ pub fn run() -> io::Result<()> {
             .replace("/*GLASEM_PREFS*/", include_str!("preferences.js"));
         #[cfg(feature = "layout-test")]
         let script = script.replace("false /*TEST_ONLY*/", "true");
+        let last_launch = Cell::new(None::<std::time::Instant>);
         let builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_transparent(true)
             .with_hotkeys_zoom(false)
@@ -317,6 +344,21 @@ pub fn run() -> io::Result<()> {
             })
             .with_ipc_handler(move |req| {
                 if req.uri().host() != Some("web.telegram.org") && !cfg!(feature = "layout-test") {
+                    return;
+                }
+                if crate::ayu_link(req.body()).is_some() && !cfg!(feature = "layout-test") {
+                    if last_launch.get().is_some_and(|t| t.elapsed().as_secs() < 2) {
+                        return;
+                    }
+                    last_launch.set(Some(std::time::Instant::now()));
+                    if let Err(e) = std::env::current_exe().and_then(|path| {
+                        std::process::Command::new(path)
+                            .arg("--ayu")
+                            .arg(req.body())
+                            .spawn()
+                    }) {
+                        crate::glass::error(&format!("Не удалось открыть AyuGram. {e}"));
+                    }
                     return;
                 }
                 if let Some((kind, value)) = setting(req.body()) {

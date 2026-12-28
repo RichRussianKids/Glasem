@@ -84,7 +84,17 @@ fn resume_engine(pid: u32, client: &Path) -> io::Result<OwnedHandle> {
     }
     Ok(handle)
 }
+fn ayu_link(name: &str) -> Option<&'static str> {
+    match name {
+        "ayu-ghost" => Some("tg://ayusettings?s=ghostModeToggle"),
+        "ayu-deleted" => Some("tg://ayusettings?s=saveDeletedMessages"),
+        "ayu-edits" => Some("tg://ayusettings?s=saveMessagesHistory"),
+        "ayu-settings" => Some("tg://ayusettings"),
+        _ => None,
+    }
+}
 fn run() -> io::Result<()> {
+    let link = env::args().skip(1).find_map(|s| ayu_link(&s));
     let ayu = env::current_exe()?
         .file_stem()
         .is_some_and(|s| s.eq_ignore_ascii_case("Glasem-Ayu"))
@@ -92,7 +102,7 @@ fn run() -> io::Result<()> {
     if !ayu {
         return web::run();
     }
-    if settings::show_running() {
+    if link.is_none() && settings::show_running() {
         return Ok(());
     }
     let exe = env::current_exe()?;
@@ -123,13 +133,15 @@ fn run() -> io::Result<()> {
     let child = if let Some(pid) = resume {
         resume_engine(pid, &client)?
     } else {
-        Command::new(&client)
-            .current_dir(client.parent().unwrap())
+        let mut cmd = Command::new(&client);
+        cmd.current_dir(client.parent().unwrap())
             .arg("-workdir")
             .arg(&dir)
-            .arg("-noupdate")
-            .spawn()?
-            .into()
+            .arg("-noupdate");
+        if let Some(url) = link {
+            cmd.args(["--", url]);
+        }
+        cmd.spawn()?.into()
     };
     glass::run(child, &prefs, alpha, resume.is_some())
 }
@@ -142,6 +154,20 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ayu_shortcuts_match_native_controls() {
+        let source =
+            include_str!("../desktop/Telegram/SourceFiles/ayu/ui/settings/settings_ayu.cpp");
+        for key in ["ayu-ghost", "ayu-deleted", "ayu-edits"] {
+            let id = ayu_link(key)
+                .unwrap()
+                .strip_prefix("tg://ayusettings?s=")
+                .unwrap();
+            assert!(source.contains(&format!("ayu/{id}\"")));
+        }
+        assert_eq!(ayu_link("ayu-settings"), Some("tg://ayusettings"));
+        assert!(ayu_link("https://example.org").is_none());
+    }
     #[test]
     fn profile_does_not_reuse_either_client() {
         let base = PathBuf::from("C:/AppData/Local");

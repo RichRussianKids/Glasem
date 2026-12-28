@@ -29,10 +29,31 @@ pub fn follow(hwnd: HWND) {
 }
 
 fn coverage(r: i32, x: i32, y: i32) -> u32 {
-    let distance = ((r - x) as f32 - 0.5).hypot((r - y) as f32 - 0.5);
-    ((r as f32 + 0.5 - distance).clamp(0., 1.) * 255.).round() as u32
+    // Integrate the segment of the circle inside this pixel. Near a tangent
+    // the centre-distance approximation leaves a visible stair step.
+    let (a, b) = (r - x, r - y);
+    if a * a + b * b <= r * r {
+        return 255;
+    }
+    if (a - 1) * (a - 1) + (b - 1) * (b - 1) >= r * r {
+        return 0;
+    }
+    let mut area = 0.;
+    for i in 0..16 {
+        let dy = b as f64 - (i as f64 + 0.5) / 16.;
+        let extent = ((r * r) as f64 - dy * dy).max(0.).sqrt();
+        area += (extent + 1. - a as f64).clamp(0., 1.);
+    }
+    (area * 255. / 16.).round() as u32
 }
-pub fn apply(hwnd: HWND, width: i32, height: i32, panes: &[[i32; 4]], radius: i32) {
+pub fn apply(
+    hwnd: HWND,
+    width: i32,
+    height: i32,
+    panes: &[[i32; 4]],
+    radius: i32,
+    sample: impl Fn(i32, i32) -> [u8; 3],
+) {
     unsafe {
         let mut layer = LAYER.get();
         if layer.is_null() {
@@ -99,15 +120,15 @@ pub fn apply(hwnd: HWND, width: i32, height: i32, panes: &[[i32; 4]], radius: i3
                     if alpha == 0 {
                         continue;
                     }
-                    // Premultiply the neutral glass edge for AC_SRC_ALPHA.
-                    let color = (alpha << 24)
-                        | ((alpha * 52 / 255) << 16)
-                        | ((alpha * 72 / 255) << 8)
-                        | (alpha * 93 / 255);
                     for row in [top + y, bottom - y - 1] {
                         for col in [left + x, right - x - 1] {
                             if let Some(pixel) = pixels.get_mut((row * width + col) as usize) {
-                                *pixel = color;
+                                let [r, g, b] = sample(col, row);
+                                let channel = |c: u8| (alpha * c as u32 + 127) / 255;
+                                *pixel = (alpha << 24)
+                                    | (channel(r) << 16)
+                                    | (channel(g) << 8)
+                                    | channel(b);
                             }
                         }
                     }

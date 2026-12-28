@@ -76,14 +76,25 @@
       if (navigator.maxTouchPoints) target.dispatchEvent(new MouseEvent('mousedown', {bubbles:true,cancelable:true}));
       else target.click();
     };
-    const menu = document.createElement('button');
+    const menu = document.createElement('section');
     menu.title = 'Меню';
     menu.className = 'g-menu';
-    menu.onclick = () => {
-      const target = document.querySelector('#column-left .sidebar-tools-button.is-visible, #column-left .sidebar-back-button.is-visible') ||
-        document.querySelector('#column-left .sidebar-tools-button');
-      press(target);
-    };
+    // Keep the real Web K trigger under the pointer. The menu controller
+    // measures this element when placing and auto-closing the popup.
+    let anchor, trigger;
+    function dockMenu(left, dock) {
+      if (anchor && (!dock || !left?.contains(anchor) || !trigger.classList.contains('is-visible'))) {
+        anchor.replaceWith(trigger);
+        anchor=trigger=null;
+      }
+      if (!dock || trigger) return;
+      const target=left.querySelector('.sidebar-tools-button.is-visible');
+      if (!target) return;
+      anchor=document.createComment('Glasem menu');
+      target.replaceWith(anchor);
+      trigger=target;
+      menu.append(target);
+    }
     rail.append(menu);
     const folders = document.createElement('div');
     rail.append(folders);
@@ -99,20 +110,48 @@
         Array.from(node.childNodes,read).join('');
       return read(source).trim();
     };
-    let previous = [], lastMode, observed;
+    const segments=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+    function renderLabel(parent,label) {
+      for (const {segment} of segments.segment(label)) {
+        if (!/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(segment)) {
+          parent.append(segment);
+          continue;
+        }
+        // Use the same on-origin emoji graphics as Telegram Web K on Windows.
+        const code=Array.from(segment.replaceAll('\ufe0f',''), c=>c.codePointAt(0).toString(16).padStart(4,'0')).join('-');
+        const img=document.createElement('img');
+        img.alt=segment;
+        img.draggable=false;
+        img.className='g-emoji';
+        img.onerror=()=>img.replaceWith(segment);
+        img.src='assets/img/emoji/'+code+'.png';
+        parent.append(img);
+      }
+    }
+    let previous = [], lastMode, observed, restoreCollapse=false;
     const sidebarChange = new MutationObserver(()=>update());
     const update = () => {
       const root = document.getElementById('main-columns');
       const html=document.documentElement;
       const left=root?.querySelector('#column-left');
       if (left && observed!==left) {
+        restoreCollapse=false;
         sidebarChange.disconnect();
         sidebarChange.observe(left,{attributes:true,attributeFilter:['class']});
         observed=left;
       }
       const ready = root && root.offsetWidth && root.querySelector('#column-center') && left && !document.body.classList.contains('has-auth-pages') && innerWidth>=925;
-      const collapsed=!!ready && left.classList.contains('is-collapsed');
-      const compact=!!ready && (collapsed || html.dataset.gLayout==='compact');
+      const compact=!!ready && html.dataset.gLayout==='compact';
+      // Web K remembers the narrow sidebar independently of our layout.
+      // Temporarily release it only while rendering a wide custom sidebar.
+      const wide=ready && !compact && html.dataset.gLayout!=='classic';
+      if (wide && left.classList.contains('is-collapsed')) {
+        restoreCollapse=true;
+        left.classList.remove('is-collapsed');
+      } else if (!wide && restoreCollapse && left) {
+        restoreCollapse=false;
+        left.classList.add('is-collapsed');
+      }
       const expanded=compact && left.classList.contains('has-open-tabs');
       html.classList.toggle('g-compact',compact);
       html.classList.toggle('g-expanded',expanded);
@@ -121,12 +160,13 @@
       const active = ready && !style.disabled;
       const overlay = active && document.querySelector('.popup.active, .popup-container.active, .media-viewer-whole.active, .btn-menu.active, .overlay.active, .contextmenu.active, body.is-overlay-open, body.is-media-viewer-open, body.is-right-column-shown, [role="dialog"][aria-modal="true"]');
       alignStories();
-      const mode = active && !expanded && !overlay && document.getElementById('glasem-settings').hidden ? (compact?'compact':html.dataset.gLayout) : 'solid';
+      const mode = active && !expanded && !overlay && !trigger?.classList.contains('menu-open') && document.getElementById('glasem-settings').hidden ? (compact?'compact':html.dataset.gLayout) : 'solid';
       if (mode !== lastMode) { send(mode); lastMode = mode; }
-      if (!active) return;
+      if (!active) {dockMenu(left,false);return;}
       if (rail.parentElement !== root) root.append(rail);
       const builtIn = !!document.querySelector('#folders-sidebar .folders-sidebar__menu-button');
       root.classList.toggle('g-native', builtIn);
+      dockMenu(left,!builtIn);
       if (builtIn) return;
       // Mirror the user's real folder tabs only. No chat rows or login fields are inspected.
       const selector = '#folders-tabs .menu-horizontal-div-item';
@@ -139,7 +179,7 @@
           const button = document.createElement('button');
           button.title = label;
           const caption = document.createElement('span');
-          caption.textContent = label;
+          renderLabel(caption,label);
           button.append(caption);
           button.onclick = () => {
             const tab = root.querySelectorAll(selector)[i];
@@ -155,7 +195,7 @@
       }
       Array.from(folders.children).forEach((el,i) => el.classList.toggle('selected', !!tabs[i]?.classList.contains('active')));
     };
-    let scale, radius, timer, corners;
+    let scale, radius, timer, corners, wash, tintTimer;
     preferences(bar, state => {
       style.disabled = state.layout === 'classic';
       rail.hidden = style.disabled;
@@ -168,6 +208,12 @@
       }
       html.style.setProperty('--g-tint',state.color);
       html.style.setProperty('--g-strength',state.tint+'%');
+      const tone=state.tint*16777216+parseInt(state.color.slice(1),16);
+      if (wash!==tone) {
+        wash=tone;
+        clearTimeout(tintTimer);
+        tintTimer=setTimeout(()=>send('tint:'+tone),90);
+      }
       html.classList.toggle('g-classic',style.disabled);
       html.classList.toggle('g-frost',state.enabled);
       html.style.setProperty('--g-blur',state.blur+'px');
@@ -186,6 +232,7 @@
     addControls();
     new MutationObserver(update).observe(document.getElementById('glasem-settings'),{attributes:true,attributeFilter:['hidden']});
     window.addEventListener('resize', update);
+    new MutationObserver(update).observe(document.documentElement,{attributes:true,attributeFilter:['class']});
     setInterval(update, 350);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, {once:true});
