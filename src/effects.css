@@ -64,3 +64,64 @@ html.g-classic.g-frost #column-center :is(.topbar,.chat-input-wrapper,.pinned-co
 html.g-classic.g-frost #column-left .input-search-input,
 html.g-classic.g-frost #column-center .input-message-input {color:white!important;caret-color:white}
 html.g-classic.g-frost #column-center .topbar .btn-icon {color:#e2e8f0!important}
+
+/* Appearance controls */
+#glasem-settings {width:min(350px,60vw);scrollbar-width:thin}
+#glasem-settings div {display:grid;grid-template-columns:repeat(6,1fr);gap:3px}
+#glasem-settings div button {grid-column:span 2;font-size:13px;padding:8px 3px}
+#glasem-settings div button:nth-child(-n+2){grid-column:span 3}
+#glasem-settings div button[aria-pressed=true]{background:#53729c;color:white}
+#glasem-settings label {margin-top:13px}
+#glasem-settings small {display:block;color:#aabed2;font-size:12px;margin-top:6px}
+#glasem-settings input[type=color] {width:52px;height:29px;padding:0;border:0;border-radius:7px;overflow:hidden}
+#glasem-settings input[type=checkbox] {
+  appearance:none;width:36px;height:21px;border-radius:15px;border:0;background:#ffffff35;padding:3px;box-sizing:border-box
+}
+#glasem-settings input[type=checkbox]:checked {background:#80b8fd}
+#glasem-settings input[type=checkbox]:before {
+  content:"";display:block;width:15px;height:15px;border-radius:50%;background:white;transition:transform .16s
+}
+#glasem-settings input[type=checkbox]:checked:before {transform:translateX(15px);background:#152238}
+#glasem-settings label:has(input[type=checkbox]) {cursor:pointer}
+#glasem-settings #glasem-update-status {color:#bce4ff}
+#glasem-settings input:focus-visible {outline:2px solid #fff;outline-offset:3px}
+
+/* Tint is painted on the background only, below avatars and messages. */
+html[data-g-layout] #page-chats #main-columns :is(#column-left,#column-center,#glasem-rail,#folders-sidebar) {
+  --wash:color-mix(in srgb,var(--g-tint) var(--g-strength),transparent);
+  background-image:linear-gradient(var(--wash),var(--wash))!important
+}
+html.g-classic:not(.g-frost) #column-left .item-main :is(.main-search-row,.chatlist,.main-search-sidebar-header) {
+  background-image:linear-gradient(var(--wash),var(--wash))!important
+}
+@media(min-width:925px){
+  html[data-g-layout=mirror] #page-chats #column-center {left:0!important;right:var(--g-mid)!important}
+  html[data-g-layout=mirror] #page-chats #column-left {left:auto!important;right:var(--g-start)!important}
+  html[data-g-layout=mirror] #page-chats :is(#glasem-rail,#folders-sidebar) {left:auto!important;right:0!important}
+  html[data-g-layout=mirror] #column-center .topbar .chat-info-container {justify-content:flex-start}
+  html[data-g-layout=mirror] #column-center .topbar .person {flex-direction:row}
+  html[data-g-layout=mirror] #glasem-frame {left:30px;right:calc(var(--g-mid) + 22px)}
+  html[data-g-layout=middle] #page-chats #column-left {left:0!important}
+  html[data-g-layout=middle] #page-chats :is(#glasem-rail,#folders-sidebar) {left:calc(var(--g-list) + var(--g-gap))!important}
+  html[data-g-layout=middle] #column-center .topbar .chat-info-container {justify-content:center;flex-direction:row-reverse}
+  html[data-g-layout=middle] #page-chats #column-center {--g-content:86%;--g-bottom:22px;--g-y:32px}
+  html[data-g-layout=studio] #page-chats #column-left {
+    left:0!important;top:76px!important;height:calc(100% - 76px)!important;width:calc(var(--g-mid) - var(--g-gap))!important;
+    border-radius:0 0 var(--g-radius) var(--g-radius)
+  }
+  html[data-g-layout=studio] #page-chats :is(#glasem-rail,#folders-sidebar) {
+    width:calc(var(--g-mid) - var(--g-gap))!important;height:76px!important;bottom:auto!important;
+    flex-direction:row;border-radius:var(--g-radius) var(--g-radius) 0 0
+  }
+  html[data-g-layout=studio] #glasem-rail>div,
+  html[data-g-layout=studio] #folders-sidebar .folders-sidebar__scrollable {
+    display:flex;flex-direction:row;align-items:center;overflow:auto;min-width:0;height:100%
+  }
+  html[data-g-layout=studio] #folders-sidebar .folders-sidebar__scrollable-position {min-width:0}
+  html[data-g-layout=studio] #glasem-rail button,
+  html[data-g-layout=studio] #folders-sidebar .folders-sidebar__folder-item {width:72px;min-height:74px;font-size:12px}
+  html[data-g-layout=studio] #page-chats #column-center {--g-content:94%;--g-bottom:16px;--g-y:32px}
+  html[data-g-layout=studio] #column-center .topbar .chat-info {flex:1}
+  html[data-g-layout=studio] #column-center .topbar .person {flex-direction:row}
+  html[data-g-layout=studio] #column-center .chat {--chat-topbar-height:60px}
+}

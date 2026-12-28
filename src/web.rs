@@ -25,15 +25,15 @@ use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 const CLASS: *const u16 = w!("Glasem.Web.3");
 #[cfg(feature = "layout-test")]
 const CLASS: *const u16 = w!("Glasem.LayoutTest");
-const ACTION: u32 = WM_APP + 66;
+pub(super) const ACTION: u32 = WM_APP + 66;
 const ZOOM: u32 = WM_APP + 67;
 const BLUR: u32 = WM_APP + 68;
 thread_local! {
     static WALL:RefCell<Option<Wallpaper>>=const{RefCell::new(None)};
-    static CUT:Cell<bool>=const{Cell::new(false)};
+    static CUT:Cell<usize>=const{Cell::new(0)};
     static SCALE: Cell<u32> = const{Cell::new(100)};
     static RADIUS: Cell<u32> = const{Cell::new(24)};
-    static LAST:Cell<(i32,i32,bool,u32)>=const{Cell::new((0,0,false,0))};
+    static LAST:Cell<(i32,i32,usize,u32)>=const{Cell::new((0,0,0,0))};
 }
 
 struct Host(HWND);
@@ -58,7 +58,7 @@ fn shape(hwnd: HWND) {
         let dpi = GetDpiForWindow(hwnd).max(1) * SCALE.get();
         let s = dpi as f64 / 9600.;
         let w = r.right as f64 / s;
-        let split = CUT.get() && w >= 925.;
+        let split = if w >= 925. { CUT.get() } else { 0 };
         let key = (r.right, r.bottom, split, dpi);
         if r.bottom <= 0 || r.right <= 0 || LAST.replace(key) == key {
             return;
@@ -67,14 +67,33 @@ fn shape(hwnd: HWND) {
         let round = |x: i32, end: i32, d: f64| {
             CreateRoundRectRgn(x, 0, end + 1, r.bottom + 1, px(d), px(d))
         };
-        let region = if split {
+        let region = if split != 0 {
             let [a, b, c, d] = columns(w).map(px);
             let diameter = (w * 0.027).clamp(36., 54.);
-            let first = round(0, a, diameter);
-            for part in [
-                round(b, c, diameter),
-                round(d, r.right, (diameter * 1.55).min(82.)),
-            ] {
+            let big = (diameter * 1.55).min(82.);
+            let end = r.right;
+            let (first, second, third) = match split {
+                7 => (
+                    round(end - a, end, diameter),
+                    round(end - c, end - b, diameter),
+                    round(0, end - d, big),
+                ),
+                8 => (
+                    round(0, c - b, diameter),
+                    round(c - a, c, diameter),
+                    round(d, end, big),
+                ),
+                9 => (round(0, c, diameter), round(d, end, big), null_mut()),
+                _ => (
+                    round(0, a, diameter),
+                    round(b, c, diameter),
+                    round(d, end, big),
+                ),
+            };
+            for part in [second, third] {
+                if part.is_null() {
+                    continue;
+                }
                 CombineRgn(first, first, part, RGN_OR);
                 DeleteObject(part);
             }
@@ -184,8 +203,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             0,
                         );
                     }
-                    5 | 6 => {
-                        CUT.set(wp == 5);
+                    5..=9 => {
+                        CUT.set(if wp == 6 { 0 } else { wp });
                         shape(hwnd);
                     }
                     _ => {}
@@ -315,10 +334,22 @@ pub fn run() -> io::Result<()> {
                     PostMessageW(hwnd, kind, value, 0);
                     return;
                 }
-                let Some(command) = ["close", "min", "max", "drag", "resize", "panels", "solid"]
-                    .iter()
-                    .position(|v| *v == req.body())
-                else {
+                let Some(command) = [
+                    "close",
+                    "min",
+                    "max",
+                    "drag",
+                    "resize",
+                    "panels",
+                    "solid",
+                    "mirror",
+                    "middle",
+                    "studio",
+                    "update",
+                    "cancel-update",
+                ]
+                .iter()
+                .position(|v| *v == req.body()) else {
                     return;
                 };
                 PostMessageW(hwnd, ACTION, command, 0);
@@ -335,8 +366,13 @@ pub fn run() -> io::Result<()> {
         shape(hwnd);
         ShowWindow(hwnd, SW_SHOW);
         let _ = view.focus();
+        let mut updater = crate::updater::Updater::default();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.hwnd == hwnd && msg.message == ACTION && msg.wParam >= 10 {
+                updater.handle(hwnd, msg.wParam, &view);
+                continue;
+            }
             if msg.hwnd == hwnd && msg.message == ZOOM {
                 if (70..=130).contains(&msg.wParam) && view.zoom(msg.wParam as f64 / 100.).is_ok() {
                     SCALE.set(msg.wParam as u32);
@@ -349,6 +385,9 @@ pub fn run() -> io::Result<()> {
         }
         drop(view);
         DestroyWindow(hwnd);
+        if let Err(err) = updater.install() {
+            crate::glass::error(&format!("Не удалось обновить Glasem. {err}"));
+        }
     }
     Ok(())
 }

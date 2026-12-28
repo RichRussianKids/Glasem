@@ -5,6 +5,41 @@
   const send = name => window.ipc.postMessage(name);
   /*GLASEM_PREFS*/
   function mount() {
+    let moving = false;
+    window.addEventListener('pointerdown', e => {
+      moving = e.altKey && e.button === 0 && e.isTrusted;
+      if (!moving) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      send('drag');
+    }, true);
+    window.addEventListener('click', e => {
+      if (moving && e.detail) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        moving = false;
+      }
+    }, true);
+    // The folded story stack is a sibling of the search row. Web K caches
+    // its position before a zoom or layout change. Keep the expanded list intact.
+    function alignStories() {
+      const stack=document.querySelector('#column-left .item-main .stories-list [style*="--progress"]');
+      if (!stack) return;
+      const input=document.querySelector('#column-left .main-search-row .input-search-input');
+      if (!input || input.offsetWidth===0 || Number(stack.style.getPropertyValue('--progress'))<0.99) {
+        stack.style.removeProperty('translate');
+        return;
+      }
+      const avatars=Array.from(stack.querySelectorAll('.avatar'), a=>a.getBoundingClientRect())
+        .filter(a=>a.width>10 && a.width<45);
+      if (!avatars.length) return;
+      const last=avatars.reduce((a,b)=>a.right>b.right?a:b);
+      const rect=input.getBoundingClientRect();
+      const [x,y]=stack.style.translate.split(' ').map(parseFloat);
+      const dx=Math.round((x||0)+rect.right-7-last.right);
+      const dy=Math.round((y||0)+rect.top+(rect.height-last.height)/2-last.top);
+      if (Math.abs(dx)<rect.width && Math.abs(dy)<80) stack.style.translate=dx+'px '+dy+'px';
+    }
     const frame = document.createElement('style');
     const style = document.createElement('style');
     const css = `/*GLASEM_STYLE*/`;
@@ -57,7 +92,8 @@
       const root = document.getElementById('main-columns');
       const active = !style.disabled && root && root.offsetWidth && root.querySelector('#column-center') && root.querySelector('#column-left') && !document.body.classList.contains('has-auth-pages') && innerWidth >= 925;
       const overlay = active && document.querySelector('.popup.active, .popup-container.active, .media-viewer-whole.active, .btn-menu.active, .overlay.active, .contextmenu.active, body.is-overlay-open, body.is-media-viewer-open, body.is-right-column-shown, [role="dialog"][aria-modal="true"]');
-      const mode = active && !overlay ? 'panels' : 'solid';
+      alignStories();
+      const mode = active && !overlay && document.getElementById('glasem-settings').hidden ? document.documentElement.dataset.gLayout : 'solid';
       if (mode !== lastMode) { send(mode); lastMode = mode; }
       if (!active) return;
       if (rail.parentElement !== root) root.append(rail);
@@ -96,6 +132,9 @@
       style.disabled = state.layout === 'classic';
       rail.hidden = style.disabled;
       const html = document.documentElement;
+      html.dataset.gLayout = state.layout;
+      html.style.setProperty('--g-tint',state.color);
+      html.style.setProperty('--g-strength',state.tint+'%');
       html.classList.toggle('g-classic',style.disabled);
       html.classList.toggle('g-frost',state.enabled);
       html.style.setProperty('--g-blur',state.blur+'px');
@@ -112,6 +151,7 @@
       update();
     });
     addControls();
+    new MutationObserver(update).observe(document.getElementById('glasem-settings'),{attributes:true,attributeFilter:['hidden']});
     window.addEventListener('resize', update);
     setInterval(update, 350);
   }

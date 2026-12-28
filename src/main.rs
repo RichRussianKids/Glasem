@@ -3,6 +3,7 @@
 //! Telegram authentication, network access, updates and account storage.
 mod glass;
 mod settings;
+mod updater;
 mod wallpaper;
 mod web;
 use std::os::windows::{

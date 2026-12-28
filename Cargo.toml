@@ -1,12 +1,16 @@
 [package]
 name = "glasem"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/RichRussianKids/Glasem"
 description = "Windows glass desktop shell for Telegram Web and AyuGram"
 
 [dependencies]
+ureq = {version="3", features=["json"]}
+zip = {version="4",default-features=false,features=["deflate"]}
+tempfile = "3"
+serde_json = "1"
 wry = { version = "0.58.2", default-features = false, features = ["os-webview"] }
 raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false, features = ["jpeg","png","bmp"] }
