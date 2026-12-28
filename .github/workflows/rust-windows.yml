@@ -1,0 +1,63 @@
+name: Glasem Rust Windows
+on:
+  push:
+    branches: [rust/unified]
+    tags: ['v*-beta.*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo test --release --locked
+      - name: Check release configuration
+        id: config
+        env:
+          APP_ID: ${{ secrets.TELEGRAM_API_ID }}
+          APP_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if ($env:APP_ID -and $env:APP_HASH) {
+            "ready=true" >> $env:GITHUB_OUTPUT
+          } elseif ($env:GITHUB_REF_TYPE -eq "tag") {
+            throw "Configure Telegram secrets before releasing"
+          } else {
+            Write-Output "::warning::Telegram secrets missing. Tests only."
+          }
+      - if: steps.config.outputs.ready == 'true'
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+      - if: steps.config.outputs.ready == 'true'
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: ./tools/package.ps1
+      - uses: actions/upload-artifact@v4
+        if: steps.config.outputs.ready == 'true'
+        with:
+          name: glasem-windows
+          if-no-files-found: error
+          path: |
+            target/dist/*.msi
+            target/dist/*.zip
+  prerelease:
+    if: github.ref_type == 'tag'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: glasem-windows
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          base="Glasem-Rust-$version-win64"
+          test -f "$base.msi" && test -f "$base.zip" || exit 1
+          gh release create "$GITHUB_REF_NAME" "$base.msi" "$base.zip" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "Glasem Rust $version" --generate-notes
