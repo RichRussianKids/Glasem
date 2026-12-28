@@ -19,9 +19,50 @@ impl Silent {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LayoutMode {
+    #[default]
+    Glasem,
+    Telegram,
+    Mirror,
+    Middle,
+    Studio,
+    Compact,
+}
+impl LayoutMode {
+    pub const ALL: [(Self, &'static str); 6] = [
+        (Self::Glasem, "Glasem"),
+        (Self::Telegram, "Telegram"),
+        (Self::Mirror, "Зеркало"),
+        (Self::Middle, "Центр"),
+        (Self::Studio, "Студия"),
+        (Self::Compact, "Компакт"),
+    ];
+}
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub layout: LayoutMode,
+    pub zoom: u8,
+    pub curve: u8,
+    pub blur: u8,
+    pub frost: bool,
+    pub wallpaper: bool,
+    pub color: [u8; 3],
+    pub tint: u8,
+    pub auto: bool,
+    pub show_id: bool,
+    pub seconds: bool,
+    pub dim_deleted: bool,
+    pub show_attach: bool,
+    pub hide_all: bool,
+    pub offline: bool,
+    pub save_bots: bool,
+    pub mark_after_send: bool,
+    pub hide_unread: bool,
+    pub no_webpage: bool,
+    pub message_radius: u8,
+    pub avatar_radius: u8,
     pub opacity: u8,
     pub ghost: bool,
     pub keep_deleted: bool,
@@ -35,7 +76,28 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            opacity: 31,
+            layout: LayoutMode::Glasem,
+            zoom: 90,
+            curve: 22,
+            blur: 24,
+            frost: true,
+            wallpaper: true,
+            color: [36, 72, 105],
+            tint: 12,
+            auto: false,
+            show_id: false,
+            seconds: false,
+            dim_deleted: true,
+            show_attach: true,
+            hide_all: false,
+            offline: false,
+            save_bots: false,
+            mark_after_send: false,
+            hide_unread: false,
+            no_webpage: false,
+            message_radius: 16,
+            avatar_radius: 22,
+            opacity: 42,
             ghost: false,
             keep_deleted: false,
             keep_edits: false,
@@ -50,6 +112,10 @@ impl Default for Settings {
 
 #[derive(Clone, Default)]
 pub struct Chat {
+    pub own_dialog: bool,
+    pub bot: bool,
+    pub folders: Vec<usize>,
+    pub archived: bool,
     pub id: i64,
     pub name: String,
     pub preview: String,
@@ -61,6 +127,10 @@ pub struct Chat {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Bubble {
+    #[serde(default)]
+    pub seconds: String,
+    #[serde(default)]
+    pub pinned: bool,
     pub retainable: bool,
     pub deleted: bool,
     pub id: i32,
@@ -75,6 +145,8 @@ pub struct Bubble {
 }
 #[derive(Default, Clone)]
 pub struct Draft {
+    pub delay: u32,
+    pub silent_once: bool,
     pub text: String,
     pub reply: Option<i32>,
     pub edit: Option<i32>,
@@ -122,6 +194,8 @@ pub fn demo() -> (Vec<Chat>, Vec<Bubble>) {
             unread,
             group: i == 1 || i == 4,
             channel: i == 7,
+            own_dialog: i == 3,
+            ..Default::default()
         })
         .collect();
     let messages = [
@@ -151,6 +225,35 @@ pub fn demo() -> (Vec<Chat>, Vec<Bubble>) {
     (chats, messages)
 }
 
+#[test]
+fn theme_settings_round_trip() {
+    for (layout, _) in LayoutMode::ALL {
+        let prefs = Settings {
+            layout,
+            blur: 48,
+            zoom: 70,
+            tint: 80,
+            curve: 0,
+            ghost: true,
+            ..Default::default()
+        };
+        let data = serde_json::to_vec(&prefs).unwrap();
+        let loaded: Settings = serde_json::from_slice(&data).unwrap();
+        assert_eq!(
+            (
+                loaded.layout,
+                loaded.blur,
+                loaded.zoom,
+                loaded.tint,
+                loaded.curve,
+                loaded.ghost
+            ),
+            (layout, 48, 70, 80, 0, true)
+        );
+    }
+    let old: Settings = serde_json::from_str(r#"{"ghost":true}"#).unwrap();
+    assert!(old.ghost && !old.auto && !old.keep_deleted);
+}
 #[test]
 fn silent_policy() {
     for (mode, normal, ghost) in [

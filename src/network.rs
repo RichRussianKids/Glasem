@@ -1,5 +1,6 @@
 use crate::{model::*, storage};
 use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Local};
 use eframe::egui;
 use grammers_client::{
@@ -12,6 +13,7 @@ use grammers_client::{
     tl,
     update::Update,
 };
+use grammers_session::{Session, updates::UpdatesLike};
 use grammers_session::{storages::MemorySession, types::PeerRef};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
@@ -22,17 +24,26 @@ use std::{
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub enum Request {
+    Mark(i64, bool),
+    Offline,
     Restore,
+    Qr(i32, String),
+    PollQr,
+    CancelQr,
     Login(i32, String, String),
     Code(String),
     Password(String),
     Logout,
     Dialogs(usize),
     History(i64, i32, bool),
-    Send(i64, Draft, bool),
+    Send(i64, Draft, bool, bool),
     Photo(i64, i32),
 }
 pub enum Event {
+    Marked(i64, bool),
+    Status(bool),
+    Qr(qrcode::QrCode, i32),
+    Waiting,
     Login,
     Code,
     Password,
@@ -40,7 +51,8 @@ pub enum Event {
     Live(i64, Bubble),
     Removed(Option<i64>, Vec<i32>),
     StreamFailed,
-    Dialogs(Vec<Chat>),
+    Dialogs(Vec<Chat>, Vec<(usize, String)>),
+    Avatar(i64, egui::ColorImage),
     History(i64, i32, Vec<Bubble>, bool),
     Sent(i64),
     Photo(i64, i32, egui::ColorImage),
@@ -65,7 +77,27 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
         rt.block_on(async move {
             let mut worker = Worker::default();
             while let Some(request) = requests.recv().await {
-                let wait = if matches!(request, Request::Send(_, Draft { file: Some(_), .. }, _)) {
+                if matches!(request, Request::Offline) {
+                    if let Some(client) = worker.client.clone()
+                        && gate.load(Ordering::Acquire)
+                    {
+                        let ok = matches!(
+                            tokio::time::timeout(
+                                Duration::from_secs(5),
+                                client.invoke(&tl::functions::account::UpdateStatus {
+                                    offline: true
+                                })
+                            )
+                            .await,
+                            Ok(Ok(true))
+                        );
+                        let _ = events.send(Event::Status(ok));
+                        ctx.request_repaint();
+                    }
+                    continue;
+                }
+                let wait = if matches!(request, Request::Send(_, Draft { file: Some(_), .. }, _, _))
+                {
                     300
                 } else {
                     35
@@ -98,6 +130,12 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
 
 #[derive(Default)]
 struct Worker {
+    filters: Vec<tl::enums::DialogFilter>,
+    filter_time: Option<std::time::Instant>,
+    avatar_tx: Option<UnboundedSender<(i64, Peer)>>,
+    avatar_task: Option<tokio::task::JoinHandle<()>>,
+    avatars: std::collections::HashSet<i64>,
+    qr: Option<(String, i32)>,
     updates: Option<tokio::sync::mpsc::Receiver<grammers_session::updates::UpdatesLike>>,
     listener: Option<tokio::task::JoinHandle<()>>,
     client: Option<Client>,
@@ -110,6 +148,9 @@ struct Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
+        if let Some(task) = self.avatar_task.take() {
+            task.abort();
+        }
         if let Some(task) = self.listener.take() {
             task.abort();
         }
@@ -119,7 +160,60 @@ impl Drop for Worker {
     }
 }
 impl Worker {
+    async fn qr_token(&mut self, hash: String) -> Result<Event> {
+        use tl::enums::auth::LoginToken as Token;
+        let client = self.client()?;
+        let mut token = client
+            .invoke(&tl::functions::auth::ExportLoginToken {
+                api_id: self.api_id,
+                api_hash: hash.clone(),
+                except_ids: vec![],
+            })
+            .await;
+        if let Ok(Token::MigrateTo(m)) = token {
+            self.session.set_home_dc_id(m.dc_id).await?;
+            token = client
+                .invoke(&tl::functions::auth::ImportLoginToken { token: m.token })
+                .await;
+        }
+        self.qr = None;
+        match token {
+            Ok(Token::Token(t)) => {
+                let url = format!("tg://login?token={}", URL_SAFE_NO_PAD.encode(t.token));
+                self.qr = Some((hash, t.expires));
+                Ok(Event::Qr(qrcode::QrCode::new(url)?, t.expires))
+            }
+            Ok(Token::Success(_)) => self.persist().await,
+            Ok(Token::MigrateTo(_)) => bail!("Повторите вход по QR"),
+            Err(e) if e.is("SESSION_PASSWORD_NEEDED") => {
+                let info = client
+                    .invoke(&tl::functions::account::GetPassword {})
+                    .await?;
+                self.password = Some(PasswordToken::new(info.into()));
+                Ok(Event::Password)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
     fn listen(&mut self, events: mpsc::Sender<Event>, ctx: egui::Context) {
+        let (tx, mut rx) = unbounded_channel::<(i64, Peer)>();
+        self.avatar_tx = Some(tx);
+        let sender = events.clone();
+        let repaint = ctx.clone();
+        let downloader = self.client.clone().unwrap();
+        self.avatar_task = Some(tokio::spawn(async move {
+            while let Some((id, peer)) = rx.recv().await {
+                if let Ok(Ok(img)) =
+                    tokio::time::timeout(Duration::from_secs(8), avatar_image(&downloader, peer))
+                        .await
+                {
+                    if sender.send(Event::Avatar(id, img)).is_err() {
+                        break;
+                    }
+                    repaint.request_repaint();
+                }
+            }
+        }));
         let (Some(client), Some(rx)) = (self.client.clone(), self.updates.take()) else {
             return;
         };
@@ -150,6 +244,16 @@ impl Worker {
     }
     async fn ready(&self) -> Result<Event> {
         let me = self.client()?.get_me().await?;
+        if let Some(peer) = me.to_ref().await.map_err(anyhow::Error::from_boxed)? {
+            self.session
+                .cache_peer(grammers_session::types::PeerInfo::User {
+                    id: me.id().bare_id().context("Нет ID пользователя")?,
+                    auth: Some(peer.auth),
+                    is_self: Some(true),
+                    bot: Some(false),
+                })
+                .await?;
+        }
         Ok(Event::Ready(me.id().bare_id().context("Нет ID аккаунта")?))
     }
     fn connect(&mut self, id: i32, session: MemorySession) -> Client {
@@ -194,6 +298,48 @@ impl Worker {
 
     async fn handle(&mut self, r: Request, ghost: &AtomicBool) -> Result<Event> {
         match r {
+            Request::Offline => unreachable!(),
+            Request::Mark(id, read) => {
+                let client = self.client()?;
+                let peer = self.peer(id)?;
+                if read {
+                    client.mark_as_read(peer).await?;
+                } else {
+                    client
+                        .invoke(&tl::functions::messages::MarkDialogUnread {
+                            unread: true,
+                            parent_peer: None,
+                            peer: tl::types::InputDialogPeer { peer: peer.into() }.into(),
+                        })
+                        .await?;
+                }
+                Ok(Event::Marked(id, read))
+            }
+            Request::Qr(id, hash) => {
+                ensure!(
+                    id > 0 && hash.len() == 32 && hash.bytes().all(|c| c.is_ascii_hexdigit()),
+                    "Проверьте API ID и API Hash"
+                );
+                self.connect(id, MemorySession::default());
+                self.qr_token(hash).await
+            }
+            Request::CancelQr => {
+                *self = Self::default();
+                Ok(Event::Login)
+            }
+            Request::PollQr => {
+                let (hash, expires) = self.qr.clone().context("Запросите новый QR-код")?;
+                let mut refresh = Local::now().timestamp() >= i64::from(expires);
+                let rx = self.updates.as_mut().context("Соединение прервано")?;
+                while let Ok(update) = rx.try_recv() {
+                    refresh |= login_update(&update);
+                }
+                if refresh {
+                    self.qr_token(hash).await
+                } else {
+                    Ok(Event::Waiting)
+                }
+            }
             Request::Restore => {
                 let Some((id, s)) = storage::load()? else {
                     return Ok(Event::Login);
@@ -256,6 +402,16 @@ impl Worker {
                 Ok(Event::Login)
             }
             Request::Dialogs(n) => {
+                if self.filter_time.is_none_or(|t| t.elapsed().as_secs() > 120) {
+                    if let Ok(tl::enums::messages::DialogFilters::Filters(list)) = self
+                        .client()?
+                        .invoke(&tl::functions::messages::GetDialogFilters {})
+                        .await
+                    {
+                        self.filters = list.filters;
+                    }
+                    self.filter_time = Some(std::time::Instant::now());
+                }
                 let mut dialogs = self.client()?.iter_dialogs().limit(n);
                 let mut chats = Vec::new();
                 while let Some(d) = dialogs.next().await? {
@@ -267,8 +423,27 @@ impl Worker {
                         continue;
                     };
                     self.peers.insert(id, peer);
+                    if let Some(tx) = &self.avatar_tx
+                        && self.avatars.len() < 500
+                        && self.avatars.insert(id)
+                    {
+                        let _ = tx.send((id, d.peer().clone()));
+                    }
+                    let (archived, muted) = match &d.raw {
+                        tl::enums::Dialog::Dialog(x) => {
+                            let tl::enums::PeerNotifySettings::Settings(s) = &x.notify_settings;
+                            (
+                                x.folder_id == Some(1),
+                                s.mute_until
+                                    .is_some_and(|t| i64::from(t) > Local::now().timestamp()),
+                            )
+                        }
+                        _ => (false, false),
+                    };
                     let unread = match &d.raw {
-                        tl::enums::Dialog::Dialog(x) => x.unread_count,
+                        tl::enums::Dialog::Dialog(x) => {
+                            x.unread_count.max(i32::from(x.unread_mark))
+                        }
                         _ => 0,
                     };
                     let name = match d.peer() {
@@ -278,6 +453,16 @@ impl Worker {
                     };
                     let last = d.last_message.as_ref().map(bubble).unwrap_or_default();
                     chats.push(Chat {
+                        own_dialog: matches!(d.peer(),Peer::User(u) if u.is_self()),
+                        bot: matches!(d.peer(),Peer::User(u) if u.is_bot()),
+                        archived,
+                        folders: self
+                            .filters
+                            .iter()
+                            .filter_map(|f| {
+                                crate::folders::matches(f, d.peer(), unread, archived, muted)
+                            })
+                            .collect(),
                         id,
                         name,
                         preview: last.text,
@@ -288,7 +473,7 @@ impl Worker {
                         channel: matches!(d.peer(), Peer::Channel(_)),
                     });
                 }
-                Ok(Event::Dialogs(chats))
+                Ok(Event::Dialogs(chats, crate::folders::names(&self.filters)))
             }
             Request::History(id, before, read) => {
                 let client = self.client()?;
@@ -306,14 +491,20 @@ impl Worker {
                 }
                 Ok(Event::History(id, before, rows, receipt))
             }
-            Request::Send(id, draft, silent) => {
+            Request::Send(id, draft, silent, no_preview) => {
                 ensure!(draft.valid(), "Проверьте длину сообщения");
                 let client = self.client()?;
                 let peer = self.peer(id)?;
                 let mut msg = InputMessage::new()
                     .text(draft.text)
-                    .silent(silent)
+                    .silent(silent || draft.silent_once)
+                    .link_preview(!no_preview)
                     .reply_to(draft.reply);
+                if draft.delay > 0 && draft.edit.is_none() {
+                    msg = msg.schedule_date(Some(
+                        std::time::SystemTime::now() + Duration::from_secs(u64::from(draft.delay)),
+                    ));
+                }
                 if let Some(path) = draft.file {
                     let file = client.upload_file(&path).await?;
                     msg = msg.file(file);
@@ -363,6 +554,56 @@ impl Worker {
     }
 }
 
+async fn avatar_image(client: &Client, peer: Peer) -> Result<egui::ColorImage> {
+    let photo = peer.photo(false).await?.context("Нет аватара")?;
+    let mut download = client.iter_download(&photo);
+    let mut bytes = Vec::new();
+    while let Some(chunk) = download.next().await? {
+        ensure!(
+            bytes.len() + chunk.len() <= 1024 * 1024,
+            "Аватар слишком большой"
+        );
+        bytes.extend(chunk);
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    reader.limits(limits);
+    let image = reader
+        .decode()?
+        .resize_to_fill(112, 112, image::imageops::FilterType::Triangle)
+        .into_rgba8();
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        [112, 112],
+        image.as_raw(),
+    ))
+}
+fn login_update(update: &UpdatesLike) -> bool {
+    use tl::enums::{Update::LoginToken, Updates};
+    match update {
+        UpdatesLike::Updates(Updates::UpdateShort(u)) => matches!(u.update, LoginToken),
+        UpdatesLike::Updates(Updates::Updates(u)) => {
+            u.updates.iter().any(|e| matches!(e, LoginToken))
+        }
+        UpdatesLike::Updates(Updates::Combined(u)) => {
+            u.updates.iter().any(|e| matches!(e, LoginToken))
+        }
+        _ => false,
+    }
+}
+#[test]
+fn recognizes_qr_confirmation() {
+    assert!(login_update(&UpdatesLike::Updates(
+        tl::enums::Updates::UpdateShort(tl::types::UpdateShort {
+            update: tl::enums::Update::LoginToken,
+            date: 0
+        })
+    )));
+    assert!(!login_update(&UpdatesLike::Updates(
+        tl::enums::Updates::TooLong
+    )));
+}
 fn bubble(m: &Message) -> Bubble {
     let date = DateTime::from_timestamp(m.date().as_second(), 0)
         .unwrap_or_default()
@@ -381,6 +622,8 @@ fn bubble(m: &Message) -> Bubble {
         .into()
     };
     Bubble {
+        seconds: date.format("%S").to_string(),
+        pinned: m.pinned(),
         retainable: matches!(&m.raw,tl::enums::Message::Message(raw)
             if !raw.noforwards && raw.ttl_period.is_none() && raw.media.is_none() && !raw.message.is_empty()),
         deleted: false,

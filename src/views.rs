@@ -100,6 +100,51 @@ impl Glasem {
     }
     pub fn login(&mut self, ui: &mut Ui) {
         let busy = self.pending.is_some();
+        if let Some((code, expires)) = &self.account.qr {
+            let size = code.width();
+            let px = ui.ctx().pixels_per_point();
+            let unit = (232. * px / (size + 8) as f32).floor().max(1.) / px;
+            ui.vertical_centered(|ui| {
+                ui.add_space(((ui.available_height() - 400.) / 2.).max(4.));
+                ui.heading("Войти в Glasem");
+                ui.add_space(16.);
+                let (rect, _) =
+                    ui.allocate_exact_size(Vec2::splat(unit * (size + 8) as f32), Sense::hover());
+                ui.painter().rect_filled(rect, 12, Color32::WHITE);
+                if i64::from(*expires) > chrono::Local::now().timestamp() {
+                    for y in 0..size {
+                        for x in 0..size {
+                            if code[(x, y)] == qrcode::Color::Dark {
+                                let at = rect.min + vec2((x + 4) as f32, (y + 4) as f32) * unit;
+                                let at = pos2((at.x * px).round() / px, (at.y * px).round() / px);
+                                ui.painter().rect_filled(
+                                    Rect::from_min_size(at, Vec2::splat(unit)),
+                                    0,
+                                    Color32::BLACK,
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        "Обновляю код…",
+                        font(15., false),
+                        DEEP,
+                    );
+                }
+                ui.add_space(14.);
+                ui.label("Telegram на телефоне → Настройки → Устройства");
+                ui.label("Нажмите «Подключить устройство» и отсканируйте код.");
+            });
+            ui.vertical_centered(|ui| {
+                if ui.add_enabled(!busy, Button::new("Назад")).clicked() {
+                    self.request(Request::CancelQr);
+                }
+            });
+            return;
+        }
         let card = Rect::from_center_size(ui.max_rect().center() - vec2(0., 14.), vec2(406., 470.));
         ui.scope_builder(UiBuilder::new().max_rect(card), |ui| {
             Frame::NONE
@@ -144,7 +189,20 @@ impl Glasem {
                                 ui.add_space(12.);
                                 submit |= field(ui, &mut a.id, "API ID", false);
                                 submit |= field(ui, &mut a.hash, "API Hash", true);
-                                submit |= field(ui, &mut a.phone, "Телефон с кодом страны", false);
+                                if a.phone_login {
+                                    submit |=
+                                        field(ui, &mut a.phone, "Телефон с кодом страны", false);
+                                }
+                                if ui
+                                    .link(if a.phone_login {
+                                        "Войти по QR-коду"
+                                    } else {
+                                        "Войти по номеру телефона"
+                                    })
+                                    .clicked()
+                                {
+                                    a.phone_login = !a.phone_login;
+                                }
                             }
                             Stage::Code => {
                                 ui.label("Введите полученный код подтверждения");
@@ -162,6 +220,8 @@ impl Glasem {
                             ui,
                             if busy {
                                 "Подключение…"
+                            } else if login && !a.phone_login {
+                                "Показать QR-код"
                             } else if login {
                                 "Получить код"
                             } else {
@@ -171,6 +231,10 @@ impl Glasem {
                         );
                         if !busy && (click || submit) {
                             let req = match a.stage {
+                                Stage::Login if !a.phone_login => Request::Qr(
+                                    a.id.trim().parse().unwrap_or_default(),
+                                    a.hash.trim().into(),
+                                ),
                                 Stage::Login => Request::Login(
                                     a.id.trim().parse().unwrap_or_default(),
                                     a.hash.trim().into(),
@@ -212,12 +276,14 @@ impl Glasem {
         let mut open = true;
         let mut save = false;
         Window::new("Настройки Glasem")
+            .id(Id::new(("preferences",self.tab)))
             .vscroll(true)
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0., 0.])
             .default_width(354.)
+            .default_height((ctx.content_rect().height()-110.).clamp(235.,625.))
             .frame(
                 Frame::window(&ctx.style())
                     .inner_margin(22)
@@ -227,7 +293,38 @@ impl Glasem {
                 ui.set_width(350.);
                 ui.spacing_mut().item_spacing.y = 8.;
 
-                if self.acrylic {
+                ui.horizontal(|ui|{
+                    for (n,title) in ["Оформление","AyuGram","Аккаунт"].iter().enumerate(){
+                        ui.selectable_value(&mut self.tab,n,*title);
+                    }
+                });
+                ui.separator();
+                if self.tab==0 {
+                    Grid::new("layouts").num_columns(3).spacing([6.,5.]).show(ui,|ui|{
+                        for (i,(mode,name)) in LayoutMode::ALL.into_iter().enumerate(){
+                            if ui.add_sized([110.,30.],Button::new(name).selected(mode==self.prefs.layout)).clicked(){
+                                self.prefs.layout=mode;save=true;
+                            }
+                            if i%3==2{ui.end_row();}
+                        }
+                    });
+                    save|=ui.add(Slider::new(&mut self.prefs.zoom,70..=130).step_by(5.).suffix("%").text("Масштаб")).changed();
+                    save|=ui.add(Slider::new(&mut self.prefs.curve,0..=40).suffix(" px").text("Углы панелей")).changed();
+                    save|=ui.add(Slider::new(&mut self.prefs.message_radius,0..=22).text("Углы сообщений")).changed();
+                    save|=ui.add(Slider::new(&mut self.prefs.avatar_radius,0..=22).text("Углы аватаров")).changed();
+                    save|=ui.checkbox(&mut self.prefs.frost,"Размытие").changed();
+                    ui.horizontal(|ui|{
+                        save|=ui.selectable_value(&mut self.prefs.wallpaper,true,"Обои Windows").changed();
+                        save|=ui.selectable_value(&mut self.prefs.wallpaper,false,"Acrylic").changed();
+                    });
+                    if !self.prefs.wallpaper&&self.prefs.frost&&!self.acrylic{ui.small("Acrylic недоступен. Используются обои Windows.");}
+                    if self.prefs.wallpaper||!self.acrylic{
+                        save|=ui.add_enabled(self.prefs.frost,Slider::new(&mut self.prefs.blur,1..=48).suffix(" px").text("Сила размытия")).changed();
+                    }else{ui.small("Силу Acrylic задаёт Windows.");}
+                    ui.horizontal(|ui|{
+                        save|=ui.color_edit_button_srgb(&mut self.prefs.color).changed();
+                        save|=ui.add(Slider::new(&mut self.prefs.tint,0..=80).suffix("%").text("Tint")).changed();
+                    });
                     save |= ui
                         .add(
                             Slider::new(&mut self.prefs.opacity, 12..=100)
@@ -235,16 +332,25 @@ impl Glasem {
                                 .text("Затемнение стекла"),
                         )
                         .changed();
-                } else {
-                    ui.label("Acrylic недоступен. Включён сплошной фон.");
-                }
                 save |= ui
                     .add(Slider::new(&mut self.prefs.size, 13.0..=23.0).text("Текст сообщений"))
                     .changed();
-                ui.separator();
+                if ui.button("Сбросить оформление").clicked(){
+                    let p=&mut self.prefs;
+                    let d=Settings::default();
+                    p.layout=d.layout;p.zoom=d.zoom;p.curve=d.curve;p.blur=d.blur;p.wallpaper=d.wallpaper;
+                    p.color=d.color;p.tint=d.tint;p.frost=d.frost;p.opacity=d.opacity;p.size=d.size;
+                    p.avatar_radius=d.avatar_radius;p.message_radius=d.message_radius;save=true;
+                }
+                }else if self.tab==1 {
                 save |= ui
                     .checkbox(&mut self.prefs.ghost, "Режим призрака")
                     .changed();
+                if ui.checkbox(&mut self.prefs.offline,"Запрашивать статус «не в сети» при включении").changed(){
+                    if self.prefs.offline&&self.prefs.ghost&&self.account.stage==Stage::Chats{let _=self.link.tx.send(Request::Offline);}
+                    save=true;
+                }
+                save|=ui.checkbox(&mut self.prefs.mark_after_send,"Отмечать прочитанным после отправки даже в режиме призрака").changed();
                 ui.label(
                     RichText::new(
                         "Не отмечать чаты прочитанными. Статус «в сети» может быть виден.",
@@ -253,6 +359,8 @@ impl Glasem {
                     .size(13.),
                 );
                 ui.strong("История сообщений");
+                save|=ui.checkbox(&mut self.prefs.dim_deleted,"Приглушать удалённые сообщения").changed();
+                save|=ui.checkbox(&mut self.prefs.save_bots,"Сохранять историю и для ботов").changed();
                 let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,"Сохранять удалённый текст").changed();
                 changed |= ui.checkbox(&mut self.prefs.keep_edits,"Хранить предыдущие версии текста").changed();
                 ui.small("До 1000 сообщений на этом ПК. Отключение очищает соответствующую историю. Для просмотра правок нажмите правой кнопкой на сообщение.");
@@ -260,6 +368,7 @@ impl Glasem {
                     self.account.archive.apply(&self.prefs);
                     for (&chat,rows) in &mut self.account.messages {
                         if !self.prefs.keep_deleted {rows.retain(|m|!m.deleted);}
+                        if !self.prefs.save_bots&&self.account.chats.iter().any(|c|c.id==chat&&c.bot){continue;}
                         for row in rows.iter().filter(|m|!m.deleted) {
                             self.account.archive.observe(chat,row,&self.prefs);
                         }
@@ -302,6 +411,21 @@ impl Glasem {
                     .checkbox(&mut self.prefs.reversed, "Показывать только совпадения")
                     .changed();
                 ui.separator();
+                ui.separator();ui.strong("Чаты и сообщения");
+                save|=ui.checkbox(&mut self.prefs.show_id,"Показывать ID собеседника").changed();
+                save|=ui.checkbox(&mut self.prefs.seconds,"Секунды во времени сообщений").changed();
+                save|=ui.checkbox(&mut self.prefs.show_attach,"Кнопка вложений").changed();
+                if ui.checkbox(&mut self.prefs.hide_all,"Скрыть папку «Все»").changed(){
+                    if self.prefs.hide_all&&self.account.filter==0 {self.account.filter=1;}
+                    save=true;
+                }
+                save|=ui.checkbox(&mut self.prefs.hide_unread,"Скрывать счётчики непрочитанных").changed();
+                save|=ui.checkbox(&mut self.prefs.no_webpage,"Отправлять ссылки без предпросмотра").changed();
+                ui.separator();
+                }else{
+                save|=ui.checkbox(&mut self.prefs.auto,"Автообновление Glasem").changed();
+                ui.small("Проверять стабильные сборки Rust на GitHub при запуске. Устанавливать при выходе.");
+                if self.prefs.auto{ui.label(self.updater.status);}
                 ui.label(
                     RichText::new(concat!("Glasem ",env!("CARGO_PKG_VERSION")," · Rust"))
                         .color(DIM)
@@ -331,6 +455,8 @@ impl Glasem {
                         _ => {}
                     }
                 }
+                }
+                if ui.button("Готово").clicked(){self.settings=false;}
             });
         self.settings &= open;
         if save {
@@ -339,66 +465,47 @@ impl Glasem {
     }
 
     pub fn sidebar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.add_space(4.);
-            ui.label(RichText::new("Чаты").font(font(26., true)));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.account.stage == Stage::Demo {
-                    if ui
-                        .add(Button::new(RichText::new("Ко входу").color(MINT)).frame(false))
-                        .clicked()
-                    {
-                        self.account = Account::default();
-                        self.request(Request::Restore);
+        if self.prefs.layout == LayoutMode::Telegram {
+            self.embedded_folders(ui);
+        }
+        if !self.compact {
+            ui.horizontal(|ui| {
+                ui.add_space(4.);
+                ui.label(RichText::new("Чаты").font(font(26., true)));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.account.stage == Stage::Demo {
+                        if ui
+                            .add(Button::new(RichText::new("Ко входу").color(MINT)).frame(false))
+                            .clicked()
+                        {
+                            self.account = Account::default();
+                            self.request(Request::Restore);
+                        }
+                    } else if icon(ui, "refresh", "Обновить", false) {
+                        self.refresh();
                     }
-                } else if icon(ui, "refresh", "Обновить", false) {
-                    self.refresh();
-                }
-            });
-        });
-        ui.add_space(6.);
-        Frame::NONE
-            .corner_radius(13)
-            .fill(tint(10, 11, 15, 84))
-            .inner_margin(Margin::symmetric(5, 2))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if icon(ui, "search", "Поиск диалогов", false) {
-                        ui.memory_mut(|m| m.request_focus(Id::new("query")));
-                    }
-                    ui.add(
-                        TextEdit::singleline(&mut self.account.query)
-                            .id(Id::new("query"))
-                            .hint_text("Поиск по чатам")
-                            .frame(false)
-                            .desired_width(f32::INFINITY),
-                    );
                 });
             });
-        ui.add_space(4.);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.;
-            for (i, title) in ["Все", "Личные", "Непрочитанные"].iter().enumerate()
-            {
-                let on = self.account.filter == i;
-                if ui
-                    .add(
-                        Button::new(RichText::new(*title).font(font(13., true)).color(if on {
-                            MINT
-                        } else {
-                            DIM
-                        }))
-                        .fill(if on { white(24) } else { Color32::TRANSPARENT })
-                        .stroke(Stroke::NONE)
-                        .corner_radius(12)
-                        .min_size(vec2(48., 27.)),
-                    )
-                    .clicked()
-                {
-                    self.account.filter = i;
-                }
-            }
-        });
+            ui.add_space(6.);
+            Frame::NONE
+                .corner_radius(13)
+                .fill(tint(10, 11, 15, 84))
+                .inner_margin(Margin::symmetric(5, 2))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if icon(ui, "search", "Поиск диалогов", false) {
+                            ui.memory_mut(|m| m.request_focus(Id::new("query")));
+                        }
+                        ui.add(
+                            TextEdit::singleline(&mut self.account.query)
+                                .id(Id::new("query"))
+                                .hint_text("Поиск по чатам")
+                                .frame(false)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                });
+        }
         ui.add_space(6.);
         let q = self.account.query.trim().to_lowercase();
         let mut clicked = None;
@@ -410,15 +517,16 @@ impl Glasem {
                 let mut shown = 0;
                 for chat in &self.account.chats {
                     if !chat.name.to_lowercase().contains(&q)
-                        || (self.account.filter == 1 && (chat.group || chat.channel))
-                        || (self.account.filter == 2 && chat.unread == 0)
+                        || !folders::visible(chat, self.account.filter)
                     {
                         continue;
                     }
                     shown += 1;
                     let active = Some(chat.id) == self.account.selected;
-                    let (r, response) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 71.), Sense::click());
+                    let (r, response) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), if self.compact { 61. } else { 71. }),
+                        Sense::click(),
+                    );
                     if !ui.is_rect_visible(r) {
                         continue;
                     }
@@ -442,7 +550,17 @@ impl Glasem {
                             );
                         }
                     }
-                    avatar(p, r.left_center() + vec2(33., 0.), 22., chat.id, &chat.name);
+                    if self.compact {
+                        self.portrait(ui, r.center(), 22., chat);
+                        if !self.prefs.hide_unread && chat.unread > 0 {
+                            p.circle_filled(r.center() + vec2(16., 16.), 6., MINT);
+                        }
+                        if response.on_hover_text(&chat.name).clicked() {
+                            clicked = Some(chat.id);
+                        }
+                        continue;
+                    }
+                    self.portrait(ui, r.left_center() + vec2(33., 0.), 22., chat);
                     let text =
                         p.with_clip_rect(r.shrink2(vec2(0., 5.)).with_max_x(r.right() - 54.));
                     label(
@@ -466,9 +584,14 @@ impl Glasem {
                     } else {
                         &short
                     };
-                    let sub = p.with_clip_rect(
-                        r.with_max_x(r.right() - if chat.unread > 0 { 44. } else { 12. }),
-                    );
+                    let sub = p.with_clip_rect(r.with_max_x(
+                        r.right()
+                            - if !self.prefs.hide_unread && chat.unread > 0 {
+                                44.
+                            } else {
+                                12.
+                            },
+                    ));
                     label(
                         &sub,
                         r.min + vec2(67., 46.),
@@ -487,7 +610,7 @@ impl Glasem {
                         false,
                         if active { MINT } else { DIM },
                     );
-                    if chat.unread > 0 {
+                    if !self.prefs.hide_unread && chat.unread > 0 {
                         let b = Rect::from_center_size(
                             r.right_bottom() - vec2(24., 24.),
                             vec2(if chat.unread > 99 { 31. } else { 22. }, 21.),
@@ -514,7 +637,16 @@ impl Glasem {
                 if shown == 0 && self.pending.is_none() {
                     ui.label("Чаты не найдены");
                 }
-                if self.account.more && action(ui, "Загрузить ещё", self.pending.is_none())
+                if self.account.more
+                    && action(
+                        ui,
+                        if self.compact {
+                            "Ещё"
+                        } else {
+                            "Загрузить ещё"
+                        },
+                        self.pending.is_none(),
+                    )
                 {
                     self.account.limit += 100;
                     self.refresh();

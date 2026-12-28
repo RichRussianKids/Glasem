@@ -24,18 +24,27 @@ impl Glasem {
             return;
         };
         let id = chat.id;
+        let inset = ((ctx.available_rect().width() - 870.) / 2.).clamp(26., 120.) as i8;
+        let classic = self.prefs.layout == LayoutMode::Telegram;
         TopBottomPanel::top("contact")
-            .frame(
-                Frame::NONE
-                    .fill(tint(16, 18, 24, 52))
-                    .inner_margin(Margin::symmetric(22, 12)),
-            )
+            .show_separator_line(false)
+            .frame(Frame::NONE.inner_margin(Margin::symmetric(inset, 23)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let (r, _) = ui
-                        .allocate_exact_size(vec2(ui.available_width() - 50., 43.), Sense::hover());
+                    let (r, _) = ui.allocate_exact_size(
+                        vec2((ui.available_width() - 99.).max(95.), 43.),
+                        Sense::hover(),
+                    );
+                    let bg = tint(9, 14, 24, if classic { 212 } else { 116 });
+                    ui.painter()
+                        .rect_filled(r.expand(7.), self.prefs.curve.min(15), bg);
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(r.right_top() + vec2(16., -7.), vec2(90., 57.)),
+                        self.prefs.curve.min(15),
+                        bg,
+                    );
                     let p = ui.painter_at(r);
-                    avatar(&p, r.left_center() + vec2(21., 0.), 20., id, &chat.name);
+                    self.portrait(ui, r.left_center() + vec2(21., 0.), 20., &chat);
                     label(
                         &p,
                         r.min + vec2(54., 10.),
@@ -58,11 +67,16 @@ impl Glasem {
                         &p,
                         r.min + vec2(54., 33.),
                         Align2::LEFT_CENTER,
-                        subtitle,
+                        if self.prefs.show_id {
+                            format!("{subtitle} · {id}")
+                        } else {
+                            subtitle.to_owned()
+                        },
                         13.,
                         false,
                         if self.prefs.ghost { MINT } else { DIM },
                     );
+                    ui.add_space(12.);
                     if icon(
                         ui,
                         "search",
@@ -75,7 +89,57 @@ impl Glasem {
                             Some(String::new())
                         };
                     }
+                    ui.menu_button(RichText::new("⋮").size(23.), |ui| {
+                        if ui.button("Копировать ID").clicked() {
+                            ctx.copy_text(id.to_string());
+                            ui.close();
+                        }
+                        if self.account.stage == Stage::Chats {
+                            for (read, name) in [
+                                (true, "Отметить прочитанным"),
+                                (false, "Отметить непрочитанным"),
+                            ] {
+                                if ui
+                                    .add_enabled(self.pending.is_none(), Button::new(name))
+                                    .clicked()
+                                {
+                                    self.request(Request::Mark(id, read));
+                                    ui.close();
+                                }
+                            }
+                        }
+                        if ui.button("Настройки AyuGram").clicked() {
+                            self.tab = 1;
+                            self.settings = true;
+                            ui.close();
+                        }
+                    });
                 });
+                if let Some(pin) = self.account.messages.get(&id).and_then(|v| {
+                    v.iter().rev().find(|m| {
+                        m.pinned && !m.deleted && !self.account.dismissed.contains(&(id, m.id))
+                    })
+                }) {
+                    ui.add_space(10.);
+                    let mid = pin.id;
+                    let text = snippet(&pin.text, 75);
+                    Frame::NONE
+                        .fill(tint(12, 21, 35, 135))
+                        .corner_radius(14)
+                        .inner_margin(Margin::symmetric(12, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_width((ui.available_width() - 50.).max(50.));
+                                    ui.colored_label(MINT, "Закреплённое сообщение");
+                                    ui.add(Label::new(text).truncate());
+                                });
+                                if icon(ui, "close", "Скрыть закрепление", false) {
+                                    self.account.dismissed.insert((id, mid));
+                                }
+                            });
+                        });
+                }
                 if self.pattern.is_some() {
                     let shown = self.account.revealed.contains(&id);
                     if ui
@@ -103,8 +167,9 @@ impl Glasem {
             });
         if !chat.channel {
             TopBottomPanel::bottom("compose")
+                .show_separator_line(false)
                 .resizable(false)
-                .frame(Frame::NONE.inner_margin(Margin::symmetric(20, 16)))
+                .frame(Frame::NONE.inner_margin(Margin::symmetric(inset, 23)))
                 .show(ctx, |ui| self.composer(ui, id));
         }
         let query = self.account.find.clone().unwrap_or_default().to_lowercase();
@@ -113,8 +178,9 @@ impl Glasem {
         let mut earlier = None;
         let mut reply = None;
         let mut edit = None;
+        let mut repeat = None;
         CentralPanel::default()
-            .frame(Frame::NONE.inner_margin(Margin::symmetric(20, 6)))
+            .frame(Frame::NONE.inner_margin(Margin::symmetric(inset, 6)))
             .show(ctx, |ui| {
                 ScrollArea::vertical()
                     .id_salt(("messages", id, &query))
@@ -154,15 +220,24 @@ impl Glasem {
                         }) {
                             if day != m.day {
                                 day = &m.day;
-                                ui.vertical_centered(|ui| {
-                                    Frame::NONE
-                                        .fill(tint(24, 25, 32, 118))
-                                        .inner_margin(Margin::symmetric(14, 4))
-                                        .corner_radius(12)
-                                        .show(ui, |ui| {
-                                            ui.label(RichText::new(day).size(12.).color(INK));
-                                        });
-                                });
+                                let (band, _) = ui.allocate_exact_size(
+                                    vec2(ui.available_width(), 24.),
+                                    Sense::hover(),
+                                );
+                                ui.painter().rect_filled(
+                                    Rect::from_center_size(band.center(), vec2(100., 24.)),
+                                    12,
+                                    tint(24, 25, 32, 118),
+                                );
+                                label(
+                                    ui.painter(),
+                                    band.center(),
+                                    Align2::CENTER_CENTER,
+                                    day,
+                                    12.,
+                                    false,
+                                    INK,
+                                );
                                 ui.add_space(6.);
                             }
                             let width = (ui.available_width() * 0.76).min(540.);
@@ -172,19 +247,18 @@ impl Glasem {
                                 Layout::left_to_right(Align::Min)
                             };
                             ui.with_layout(layout, |ui| {
-                                let fill = if m.own {
-                                    tint(41, 104, 98, 220)
+                                let fill = if m.deleted && self.prefs.dim_deleted {
+                                    tint(32, 32, 38, 92)
+                                } else if m.own && classic {
+                                    tint(130, 105, 227, 245)
+                                } else if m.own {
+                                    tint(30, 79, 103, 175)
                                 } else {
-                                    tint(39, 42, 49, 188)
+                                    tint(14, 22, 33, 155)
                                 };
                                 let body = Frame::NONE
                                     .fill(fill)
-                                    .corner_radius(CornerRadius {
-                                        nw: 16,
-                                        ne: 16,
-                                        sw: if m.own { 16 } else { 5 },
-                                        se: if m.own { 5 } else { 16 },
-                                    })
+                                    .corner_radius(self.prefs.message_radius)
                                     .stroke(Stroke::new(1.0_f32, white(31)))
                                     .inner_margin(Margin::symmetric(13, 6))
                                     .show(ui, |ui| {
@@ -258,7 +332,11 @@ impl Glasem {
                                                 let time = format!(
                                                     "{}{}",
                                                     if m.edited { "изм.  " } else { "" },
-                                                    m.time
+                                                    if self.prefs.seconds && !m.seconds.is_empty() {
+                                                        format!("{}:{}", m.time, m.seconds)
+                                                    } else {
+                                                        m.time.clone()
+                                                    }
                                                 );
                                                 let w = ui.min_rect().width().max(if m.edited {
                                                     76.
@@ -291,6 +369,11 @@ impl Glasem {
                                         ctx.copy_text(m.text.clone());
                                         ui.close();
                                     }
+                                    if ui.button("Копировать ID сообщения").clicked()
+                                    {
+                                        ctx.copy_text(m.id.to_string());
+                                        ui.close();
+                                    }
                                     if let Some(edits) = self.account.archive.edits(id, m.id) {
                                         ui.menu_button("История правок", |ui| {
                                             ui.set_max_width(320.);
@@ -310,6 +393,13 @@ impl Glasem {
                                     }
                                     if m.deleted {
                                         return;
+                                    }
+                                    if !chat.channel
+                                        && m.retainable
+                                        && ui.button("Повторить в черновике").clicked()
+                                    {
+                                        repeat = Some(m.text.clone());
+                                        ui.close();
                                     }
                                     if !chat.channel && ui.button("Ответить").clicked() {
                                         reply = Some(m.id);
@@ -335,6 +425,17 @@ impl Glasem {
                         ui.add_space(4.);
                     });
             });
+        if let Some(text) = repeat {
+            let d = self.account.drafts.entry(id).or_default();
+            if d.edit.is_none() {
+                if !d.text.is_empty() {
+                    d.text.push('\n');
+                }
+                d.text.push_str(&text);
+            } else {
+                self.error = "Сначала завершите редактирование.".into();
+            }
+        }
         if let Some(mid) = earlier {
             self.request(Request::History(id, mid, false));
         }
@@ -360,7 +461,7 @@ impl Glasem {
 
     fn composer(&mut self, ui: &mut Ui, id: i64) {
         let draft = self.account.drafts.entry(id).or_default();
-        let busy = matches!(self.pending, Some(Request::Send(_, _, _)));
+        let busy = matches!(self.pending, Some(Request::Send(..)));
         let mut submit = false;
         if !busy
             && draft.edit.is_none()
@@ -407,7 +508,8 @@ impl Glasem {
                 .inner_margin(Margin::symmetric(9, 8))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if icon(ui, "plus", "Прикрепить файл", false)
+                        if self.prefs.show_attach
+                            && icon(ui, "plus", "Прикрепить файл", false)
                             && draft.edit.is_none()
                             && let Some(path) = rfd::FileDialog::new().pick_file()
                         {
@@ -449,10 +551,34 @@ impl Glasem {
                             vec![c + vec2(-7., -1.), c - vec2(0., 8.), c + vec2(7., -1.)],
                             s,
                         ));
-                        submit = enter
+                        let mut delayed = None;
+                        if self.account.stage == Stage::Chats
+                            && draft.edit.is_none()
+                            && draft.valid()
+                        {
+                            response.context_menu(|ui| {
+                                for (secs, caption) in [
+                                    (0, "Без звука"),
+                                    (60, "Через минуту"),
+                                    (900, "Через 15 минут"),
+                                    (3600, "Через час"),
+                                ] {
+                                    if ui.button(caption).clicked() {
+                                        delayed = Some(secs);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                        draft.delay = delayed.unwrap_or(0);
+                        draft.silent_once = delayed == Some(0);
+                        submit = delayed.is_some()
+                            || enter
                             || response
                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text("Отправить · Enter")
+                                .on_hover_text(
+                                    "Enter — отправить. Правая кнопка — без звука или позже.",
+                                )
                                 .clicked();
                         if submit {
                             ui.memory_mut(|m| m.request_focus(editor));

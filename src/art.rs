@@ -20,7 +20,12 @@ pub fn setup(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     let dir = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into()))
         .join("Fonts");
-    for (name, file) in [("regular", "segoeui.ttf"), ("bold", "seguisb.ttf")] {
+    for (name, file) in [
+        ("regular", "segoeui.ttf"),
+        ("bold", "seguisb.ttf"),
+        ("symbols", "seguisym.ttf"),
+        ("emoji", "seguiemj.ttf"),
+    ] {
         if let Ok(bytes) = std::fs::read(dir.join(file)) {
             fonts
                 .font_data
@@ -28,6 +33,11 @@ pub fn setup(ctx: &Context) {
         }
     }
     let mut regular = fonts.families[&FontFamily::Proportional].clone();
+    for name in ["emoji", "symbols"] {
+        if fonts.font_data.contains_key(name) {
+            regular.push(name.into());
+        }
+    }
     if fonts.font_data.contains_key("regular") {
         regular.insert(0, "regular".into());
     }
@@ -82,7 +92,7 @@ pub fn gem(p: &Painter, c: Pos2, r: f32) {
         p.add(Shape::convex_polygon(pts.to_vec(), col, Stroke::NONE));
     }
 }
-pub fn avatar(p: &Painter, c: Pos2, r: f32, id: i64, name: &str) {
+pub fn avatar(p: &Painter, c: Pos2, r: f32, id: i64, name: &str, radius: u8) {
     let palette = [
         (76, 118, 161),
         (163, 101, 124),
@@ -94,8 +104,14 @@ pub fn avatar(p: &Painter, c: Pos2, r: f32, id: i64, name: &str) {
         (99, 142, 155),
     ];
     let (a, b, d) = palette[id.unsigned_abs() as usize % palette.len()];
-    p.circle_filled(c, r, Color32::from_rgb(a, b, d));
-    p.circle_stroke(c, r, Stroke::new(1.0_f32, white(55)));
+    let rect = Rect::from_center_size(c, Vec2::splat(2. * r));
+    p.rect_filled(rect, radius, Color32::from_rgb(a, b, d));
+    p.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0_f32, white(55)),
+        StrokeKind::Inside,
+    );
     let letters: String = name
         .split_whitespace()
         .take(2)

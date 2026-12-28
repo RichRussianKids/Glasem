@@ -1,0 +1,33 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Glasem Rust" Manufacturer="RichRussianKids" Version="$(var.Version)" Language="1049"
+           UpgradeCode="688dab4c-c2af-4fd8-86a9-907203bd7b95" Scope="perUser" InstallerVersion="500">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="Установлена более новая версия Glasem Rust." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="Logo.exe" SourceFile="$(var.Payload)\Glasem.exe" />
+    <Property Id="ARPPRODUCTICON" Value="Logo.exe" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/RichRussianKids/Glasem" />
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="Programs" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Glasem Rust">
+          <Component Id="Client" Guid="81daf7a1-59f9-4bf3-a4e3-968f5193efe6">
+            <RegistryValue Root="HKCU" Key="Software\Glasem\Rust" Name="Path" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes"/>
+            <File Id="Exe" Source="$(var.Payload)\Glasem.exe"/>
+            <File Source="$(var.Payload)\LICENSE.txt"/>
+            <File Source="$(var.Payload)\README.txt"/>
+            <RemoveFile Id="Backup" Name="Glasem.exe.previous" On="uninstall"/>
+            <RemoveFolder Id="RemoveFolder" On="uninstall"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="Start" Guid="77c03ab3-1776-4436-83ae-7c3d35c72ee5">
+        <RegistryValue Root="HKCU" Key="Software\Glasem\Rust" Name="Shortcut" Value="1" Type="integer" KeyPath="yes"/>
+        <Shortcut Id="Entry" Name="Glasem Rust" WorkingDirectory="INSTALLFOLDER" Target="[INSTALLFOLDER]Glasem.exe" Icon="Logo.exe"/>
+      </Component>
+    </StandardDirectory>
+    <Feature Id="Main" Title="Glasem Rust"><ComponentRef Id="Client"/><ComponentRef Id="Start"/></Feature>
+  </Package>
+</Wix>

@@ -1,11 +1,15 @@
 #![windows_subsystem = "windows"]
 mod archive;
 mod art;
+mod folders;
+mod layout;
 mod model;
 mod network;
 mod storage;
 mod thread;
+mod updater;
 mod views;
+mod wallpaper;
 
 use art::*;
 use eframe::egui::*;
@@ -68,6 +72,7 @@ enum Stage {
     #[default]
     Restore,
     Login,
+    Qr,
     Code,
     Password,
     Chats,
@@ -75,6 +80,12 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    manual_unread: Option<i64>,
+    dismissed: std::collections::HashSet<(i64, i32)>,
+    folders: Vec<(usize, String)>,
+    avatars: HashMap<i64, TextureHandle>,
+    qr: Option<(qrcode::QrCode, i32)>,
+    phone_login: bool,
     archive: archive::Archive,
     stage: Stage,
     id: String,
@@ -96,6 +107,11 @@ struct Account {
     revealed: std::collections::HashSet<i64>,
 }
 struct Glasem {
+    glass: wallpaper::Glass,
+    updater: updater::Updater,
+    compact: bool,
+    system_blur: bool,
+    tab: usize,
     link: Link,
     account: Account,
     prefs: Settings,
@@ -111,13 +127,21 @@ struct Glasem {
 impl Glasem {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         setup(&cc.egui_ctx);
-        let acrylic = window_vibrancy::apply_acrylic(cc, Some((29, 30, 35, 75))).is_ok();
+        let acrylic = false;
+        #[cfg(feature = "preview")]
+        let prefs = Settings::default();
+        #[cfg(not(feature = "preview"))]
         let prefs: Settings = storage::path("preferences.json")
             .ok()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let mut this = Self {
+            glass: Default::default(),
+            updater: Default::default(),
+            compact: false,
+            system_blur: false,
+            tab: 0,
             link: start(cc.egui_ctx.clone(), prefs.ghost),
             account: Account::default(),
             pattern: compile(&prefs.pattern),
@@ -130,7 +154,7 @@ impl Glasem {
             ticks: 0,
             confirm_exit: false,
         };
-        if std::env::args().any(|a| a == "--demo") {
+        if cfg!(feature = "preview") || std::env::args().any(|a| a == "--demo") {
             this.demo()
         } else {
             this.request(Request::Restore)
@@ -138,9 +162,17 @@ impl Glasem {
         this
     }
     fn save_prefs(&mut self) {
+        let was_ghost = self.link.ghost.load(std::sync::atomic::Ordering::Acquire);
         self.link
             .ghost
             .store(self.prefs.ghost, std::sync::atomic::Ordering::Release);
+        if !was_ghost
+            && self.prefs.ghost
+            && self.prefs.offline
+            && self.account.stage == Stage::Chats
+        {
+            let _ = self.link.tx.send(Request::Offline);
+        }
         if let Err(e) = storage::path("preferences.json")
             .and_then(|p| Ok(std::fs::write(p, serde_json::to_vec(&self.prefs)?)?))
         {
@@ -151,6 +183,7 @@ impl Glasem {
         let (chats, rows) = demo();
         self.account = Account {
             stage: Stage::Demo,
+            filter: usize::from(self.prefs.hide_all),
             chats,
             selected: Some(1),
             messages: HashMap::from([(1, rows)]),
@@ -165,7 +198,7 @@ impl Glasem {
         self.error.clear();
         // Keep only the chat and operation metadata while a request is running.
         let tag = match &req {
-            Request::Send(id, _, _) => Request::Send(*id, Draft::default(), false),
+            Request::Send(id, ..) => Request::Send(*id, Draft::default(), false, false),
             Request::History(id, b, r) => Request::History(*id, *b, *r),
             Request::Dialogs(n) => Request::Dialogs(*n),
             _ => Request::Restore,
@@ -185,6 +218,7 @@ impl Glasem {
             return;
         }
         self.account.selected = Some(id);
+        self.account.manual_unread = None;
         self.error.clear();
         self.account.find = None;
         self.account.exhausted = false;
@@ -213,12 +247,38 @@ impl Glasem {
         while let Ok(event) = self.link.rx.try_recv() {
             if !matches!(
                 event,
-                Event::Live(..) | Event::Removed(..) | Event::StreamFailed
+                Event::Live(..)
+                    | Event::Removed(..)
+                    | Event::StreamFailed
+                    | Event::Avatar(..)
+                    | Event::Status(_)
             ) {
                 self.pending = None;
             }
             match event {
+                Event::Status(ok) => {
+                    if !ok {
+                        self.error = "Telegram не подтвердил смену статуса.".into()
+                    }
+                }
+                Event::Marked(id, read) => {
+                    self.account.manual_unread = (!read).then_some(id);
+                    if let Some(c) = self.account.chats.iter_mut().find(|c| c.id == id) {
+                        c.unread = if read { 0 } else { c.unread.max(1) };
+                    }
+                }
+                Event::Qr(code, expires) => {
+                    self.account.stage = Stage::Qr;
+                    self.account.hash.clear();
+                    self.account.qr = Some((code, expires));
+                    self.next_sync = Instant::now() + Duration::from_millis(650);
+                }
+                Event::Waiting => self.next_sync = Instant::now() + Duration::from_millis(650),
                 Event::Error(e) => {
+                    if self.account.stage == Stage::Qr {
+                        self.account.qr = None;
+                        self.account.stage = Stage::Login;
+                    }
                     self.error = e;
                     self.next_sync = Instant::now() + Duration::from_secs(30);
                 }
@@ -234,6 +294,7 @@ impl Glasem {
                     self.account.stage = Stage::Code;
                 }
                 Event::Password => {
+                    self.account.qr = None;
                     self.account.code.clear();
                     self.account.stage = Stage::Password;
                 }
@@ -243,7 +304,11 @@ impl Glasem {
                             .into()
                 }
                 Event::Live(chat, m) => {
-                    self.account.archive.observe(chat, &m, &self.prefs);
+                    if self.prefs.save_bots
+                        || self.account.chats.iter().any(|c| c.id == chat && !c.bot)
+                    {
+                        self.account.archive.observe(chat, &m, &self.prefs);
+                    }
                     if let Some(rows) = self.account.messages.get_mut(&chat) {
                         if let Some(old) = rows.iter_mut().find(|r| r.id == m.id) {
                             if !old.deleted {
@@ -268,6 +333,9 @@ impl Glasem {
                     }
                 }
                 Event::Ready(uid) => {
+                    if self.prefs.ghost && self.prefs.offline {
+                        let _ = self.link.tx.send(Request::Offline);
+                    }
                     let mut archive = archive::Archive::open(uid);
                     let unavailable = archive.is_err();
                     if let Ok(ref mut history) = archive {
@@ -275,6 +343,7 @@ impl Glasem {
                     }
                     self.account = Account {
                         archive: archive.unwrap_or_default(),
+                        filter: usize::from(self.prefs.hide_all),
                         stage: Stage::Chats,
                         limit: 100,
                         ..Default::default()
@@ -286,7 +355,18 @@ impl Glasem {
                                 .into();
                     }
                 }
-                Event::Dialogs(chats) => {
+                Event::Avatar(id, img) => {
+                    self.account
+                        .avatars
+                        .insert(id, ctx.load_texture("avatar", img, TextureOptions::LINEAR));
+                }
+                Event::Dialogs(chats, folders) => {
+                    if self.account.filter >= 100
+                        && !folders.iter().any(|(id, _)| *id == self.account.filter)
+                    {
+                        self.account.filter = 0;
+                    }
+                    self.account.folders = folders;
                     self.account.more = chats.len() >= self.account.limit;
                     self.account.chats = chats;
                     if let Some(id) = self.account.selected {
@@ -297,6 +377,7 @@ impl Glasem {
                                 .iter()
                                 .any(|c| c.id == id && c.unread > 0)
                                 && !self.prefs.ghost
+                                && self.account.manual_unread != Some(id)
                                 && ctx.input(|i| i.focused)
                                 && !self.settings;
                             self.request(Request::History(id, 0, read));
@@ -318,8 +399,12 @@ impl Glasem {
                     if before != 0 || msgs.is_empty() {
                         self.account.exhausted = rows.len() < 50;
                     }
-                    for m in &rows {
-                        self.account.archive.observe(id, m, &self.prefs);
+                    if self.prefs.save_bots
+                        || self.account.chats.iter().any(|c| c.id == id && !c.bot)
+                    {
+                        for m in &rows {
+                            self.account.archive.observe(id, m, &self.prefs);
+                        }
                     }
                     merge(msgs, rows, before);
                     self.account
@@ -328,7 +413,11 @@ impl Glasem {
                 }
                 Event::Sent(id) => {
                     self.account.drafts.remove(&id);
-                    self.refresh();
+                    if self.prefs.ghost && self.prefs.mark_after_send {
+                        self.request(Request::Mark(id, true));
+                    } else {
+                        self.refresh();
+                    }
                 }
                 Event::Photo(id, mid, img) => {
                     if self.account.photos.len() >= 16 {
@@ -340,6 +429,12 @@ impl Glasem {
                     );
                 }
             }
+        }
+        if self.account.stage == Stage::Qr && self.pending.is_none() {
+            if Instant::now() >= self.next_sync {
+                self.request(Request::PollQr);
+            }
+            ctx.request_repaint_after(Duration::from_millis(200));
         }
         if let Err(e) = self.account.archive.flush() {
             self.error = format!("Ошибка сохранения истории. {e}");
@@ -359,6 +454,7 @@ impl Glasem {
                         id,
                         0,
                         !self.prefs.ghost
+                            && self.account.manual_unread != Some(id)
                             && ctx.input(|i| i.focused)
                             && self
                                 .account
@@ -423,6 +519,7 @@ impl Glasem {
                 id,
                 draft,
                 self.prefs.silent.enabled(self.prefs.ghost),
+                self.prefs.no_webpage,
             ));
         }
     }
@@ -446,16 +543,44 @@ impl eframe::App for Glasem {
     fn clear_color(&self, _: &Visuals) -> [f32; 4] {
         [0.; 4]
     }
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        if self.prefs.auto {
+            let _ = self.updater.install();
+        }
+    }
+    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         self.update_network(ctx);
-        let a = if self.acrylic {
-            (self.prefs.opacity as f32 * 2.55) as u8
-        } else {
-            255
-        };
+        #[cfg(feature = "preview")]
+        if matches!(self.account.stage, Stage::Demo | Stage::Login) {
+            self.preview(ctx);
+        }
+        self.updater.tick(ctx, self.prefs.auto);
+        let native = !self.prefs.wallpaper && self.prefs.frost;
+        if native != self.system_blur {
+            self.system_blur = native;
+            if native {
+                self.acrylic =
+                    window_vibrancy::apply_acrylic(&*frame, Some((19, 26, 38, 64))).is_ok();
+            } else {
+                let _ = window_vibrancy::clear_acrylic(&*frame);
+                self.acrylic = false;
+            }
+        }
+        if ctx.input(|i| i.modifiers.alt && i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Comma)) {
+            self.settings = !self.settings;
+        }
+        if !ctx.input(|i| i.pointer.any_down()) {
+            let zoom = self.prefs.zoom.clamp(70, 130) as f32 / 100.;
+            if (ctx.zoom_factor() - zoom).abs() > 0.001 {
+                ctx.set_zoom_factor(zoom);
+            }
+        }
         let rect = ctx.content_rect();
         let p = ctx.layer_painter(LayerId::background());
-        p.rect_filled(rect, 12, tint(24, 25, 30, a));
+        self.glass.background(ctx, &self.prefs, self.acrylic);
         // Cover the native DWM caption glyphs behind our custom controls.
         p.rect_filled(
             Rect::from_min_max(
@@ -479,6 +604,7 @@ impl eframe::App for Glasem {
             }
         }
         TopBottomPanel::top("title")
+            .show_separator_line(false)
             .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 6)))
             .show(ctx, |ui| self.title(ui));
         if !self.error.is_empty() {
@@ -494,13 +620,7 @@ impl eframe::App for Glasem {
                 });
         }
         if matches!(self.account.stage, Stage::Demo | Stage::Chats) {
-            SidePanel::left("chats")
-                .resizable(true)
-                .default_width(318.)
-                .width_range(268.0..=380.0)
-                .frame(Frame::NONE.fill(tint(21, 19, 23, 88)).inner_margin(12))
-                .show(ctx, |ui| self.sidebar(ui));
-            self.thread(ctx);
+            self.workspace(ctx);
         } else {
             CentralPanel::default()
                 .frame(Frame::NONE)
@@ -538,4 +658,56 @@ fn pagination_and_refresh() {
     );
     merge(&mut old, vec![], 0);
     assert!(old.is_empty());
+}
+
+#[cfg(feature = "preview")]
+impl Glasem {
+    fn preview(&mut self, ctx: &Context) {
+        let n = self.ticks / 12;
+        if n >= 11 {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        self.prefs.layout = LayoutMode::ALL[n.min(5)].0;
+        self.settings = (6..9).contains(&n);
+        if n >= 9 {
+            self.account.stage = Stage::Login;
+        }
+        if n == 10 && self.account.qr.is_none() {
+            self.account.qr = Some((
+                qrcode::QrCode::new("GLASEM-OFFLINE-QR-PREVIEW-ONLY").unwrap(),
+                i32::MAX,
+            ));
+        }
+        self.tab = n.saturating_sub(6);
+        if self.ticks % 12 == 9 {
+            ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
+        }
+        let image = ctx.input(|i| {
+            i.events.iter().find_map(|e| {
+                if let eframe::egui::Event::Screenshot { image, .. } = e {
+                    Some(image.clone())
+                } else {
+                    None
+                }
+            })
+        });
+        if let Some(img) = image {
+            let bytes = img
+                .pixels
+                .iter()
+                .flat_map(|p| p.to_array())
+                .collect::<Vec<_>>();
+            image::save_buffer(
+                format!("layout-{n}.png"),
+                &bytes,
+                img.width() as u32,
+                img.height() as u32,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+        self.ticks += 1;
+        ctx.request_repaint_after(Duration::from_millis(32));
+    }
 }
