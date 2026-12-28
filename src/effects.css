@@ -125,3 +125,79 @@ html.g-classic:not(.g-frost) #column-left .item-main :is(.main-search-row,.chatl
   html[data-g-layout=studio] #column-center .topbar .person {flex-direction:row}
   html[data-g-layout=studio] #column-center .chat {--chat-topbar-height:60px}
 }
+
+/* Compact mode follows Web K's native collapsed list, including its 80px avatar lane. */
+#glasem-settings div button:nth-child(-n+2){grid-column:span 2}
+:root {--curve:22px;--g-radius:var(--curve);--tile-radius:min(16px,calc(var(--curve)*.64))}
+html[data-g-layout] #page-chats #column-center {border-radius:var(--curve)!important}
+html[data-g-layout] #column-center .chat .topbar :is(.chat-utils,.chat-info),
+html[data-g-layout] #column-center .chat .chat-input-wrapper,
+html[data-g-layout] #column-center .chat .topbar .topbar-floating-plates,
+html.g-classic #column-center .chat .topbar {border-radius:var(--tile-radius)!important}
+html[data-g-layout] #column-center .chat .topbar .topbar-floating-plates {
+  background:transparent!important;box-shadow:none!important;gap:5px;overflow:hidden;
+}
+html[data-g-layout] #column-center .chat .topbar .topbar-floating-plates .pinned-message {
+  border-radius:var(--tile-radius)!important;overflow:hidden;padding-inline:9px;
+  background:rgb(24 34 47 / 58%)!important;box-shadow:none!important;
+  --primary-color:#b3d4f5;--surface-color:transparent;color:#e3edf7
+}
+html[data-g-layout] #column-center .pinned-message .btn-icon {color:#b8c6d6!important;font-size:20px}
+html[data-g-layout] #column-center .pinned-message .pinned-message-wrapper {background:transparent!important}
+html:not(.g-frost) #column-center .chat .topbar .topbar-floating-plates .pinned-message {background:#232e3df5!important}
+#glasem-rail button span {font-family:"Segoe UI","Segoe UI Emoji",sans-serif;line-height:1.55;padding-block:1px}
+@media(min-width:925px){
+  html.g-compact #page-chats #main-columns {
+    --sidebar-collapsed-width:80px;--left-column-width:80px;--left-column-visual-width:80px;
+    --folders-sidebar-offset:0px;--page-chats-padding:0px;--dock-height:76px;
+  }
+  html.g-compact #page-chats #main-columns #column-left,
+  html.g-compact #page-chats #main-columns #column-center {
+    top:0!important;bottom:var(--dock-height)!important;height:calc(100% - var(--dock-height))!important;
+    margin:0!important;transform:none!important;border-radius:var(--curve)!important;overflow:hidden;
+  }
+  html.g-compact #page-chats #main-columns #column-center {
+    left:94px!important;right:0!important;width:auto!important;
+    --g-content:clamp(460px,85%,1000px);--g-y:30px;--g-bottom:16px;
+  }
+  html.g-compact #column-center .chat {--chat-topbar-height:54px}
+  html.g-compact #column-center :is(.chats-container,.chat) {height:100%!important;min-height:0!important;max-height:100%!important}
+  html.g-compact #page-chats #main-columns :is(#column-left,#column-center) {--100vh-inset:calc(100vh - var(--dock-height))}
+  html.g-compact #column-left .item-main :is(.sidebar-content,#chatlist-container,.connection-status-bottom) {min-height:0!important;max-height:100%!important}
+  html.g-compact #column-left .item-main .sidebar-content {flex:1}
+  html.g-compact #column-left .item-main .sidebar-content .row-media-bigger {flex-shrink:0}
+  html.g-compact #page-chats #main-columns #column-left {left:0!important;right:auto!important;width:80px!important;transition:none!important}
+  html.g-compact.g-expanded #page-chats #main-columns #column-left {
+    width:var(--default-column-width,340px)!important;background-color:#202935!important;z-index:10
+  }
+  html.g-compact:not(.g-expanded) #column-left .item-main :is(.main-search-row,.main-search-sidebar-header,.stories-list,.folders-tabs-scrollable),
+  html.g-compact:not(.g-expanded) #column-left #chatlist-container .chatlist-chat .row-row {display:none!important}
+  html.g-compact #column-left #chatlist-container :is(.chatlist,.virtual-chatlist,.connection-status-bottom){
+    width:80px!important;min-width:80px!important;padding-inline:0!important;margin-inline:0!important
+  }
+  html.g-compact #column-left #chatlist-container .chatlist-chat {
+    width:80px!important;padding-inline:0!important;overflow:visible!important;
+  }
+  html.g-compact #column-left #chatlist-container .chatlist-chat .row-media-bigger {inset-inline-start:13px!important}
+  html.g-compact #column-left #chatlist-container .chatlist {padding-block:8px 14px!important}
+  html.g-compact #page-chats #main-columns :is(#glasem-rail,#folders-sidebar) {
+    left:0!important;right:0!important;top:auto!important;bottom:0!important;width:100%!important;
+    height:62px!important;flex-direction:row;align-items:center;padding:0 12px;box-sizing:border-box;
+    border-radius:min(var(--curve),31px)!important;overflow:hidden
+  }
+  html.g-compact #glasem-rail>div, html.g-compact #folders-sidebar .folders-sidebar__scrollable {
+    display:flex;flex-direction:row;align-items:center;overflow-x:auto;overflow-y:hidden;min-width:0;height:100%;gap:5px;scrollbar-width:thin
+  }
+  html.g-compact #folders-sidebar .folders-sidebar__scrollable-position {min-width:0;height:100%}
+  html.g-compact #page-chats #glasem-rail button,
+  html.g-compact #page-chats #folders-sidebar .folders-sidebar__folder-item {
+    width:auto;min-width:54px;min-height:42px;height:42px;padding:0 14px;flex-direction:row;gap:9px;
+    border-radius:var(--tile-radius);font-size:14px;flex-shrink:0;white-space:nowrap;box-sizing:border-box
+  }
+  html.g-compact #glasem-rail button span {max-width:180px}
+  html.g-compact #glasem-rail button:before {width:19px}
+  html.g-compact #glasem-rail button.g-menu:before {width:23px}
+  html.g-compact #glasem-rail .selected {background:#ffffff24}
+  html.g-compact #glasem-frame {left:110px;right:22px}
+  html.g-compact #glasem-resize {bottom:1px;right:6px;width:13px;height:13px}
+}

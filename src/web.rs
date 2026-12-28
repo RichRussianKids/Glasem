@@ -27,10 +27,12 @@ const CLASS: *const u16 = w!("Glasem.Web.3");
 const CLASS: *const u16 = w!("Glasem.LayoutTest");
 pub(super) const ACTION: u32 = WM_APP + 66;
 const ZOOM: u32 = WM_APP + 67;
+const CURVE: u32 = WM_APP + 69;
 const BLUR: u32 = WM_APP + 68;
 thread_local! {
     static WALL:RefCell<Option<Wallpaper>>=const{RefCell::new(None)};
-    static CUT:Cell<usize>=const{Cell::new(0)};
+    static CORNERS:Cell<u32>=const{Cell::new(22)};
+static CUT:Cell<usize>=const{Cell::new(0)};
     static SCALE: Cell<u32> = const{Cell::new(100)};
     static RADIUS: Cell<u32> = const{Cell::new(24)};
     static LAST:Cell<(i32,i32,usize,u32)>=const{Cell::new((0,0,0,0))};
@@ -59,51 +61,31 @@ fn shape(hwnd: HWND) {
         let s = dpi as f64 / 9600.;
         let w = r.right as f64 / s;
         let split = if w >= 925. { CUT.get() } else { 0 };
-        let key = (r.right, r.bottom, split, dpi);
+        let key = (r.right, r.bottom, split, dpi * 64 + CORNERS.get());
         if r.bottom <= 0 || r.right <= 0 || LAST.replace(key) == key {
             return;
         }
         let px = |v: f64| (v * s).round() as i32;
-        let round = |x: i32, end: i32, d: f64| {
-            CreateRoundRectRgn(x, 0, end + 1, r.bottom + 1, px(d), px(d))
+        let [a, b, c, d] = columns(w).map(px);
+        let end = r.right;
+        let h = r.bottom;
+        let panes = match split {
+            5 => vec![[0, 0, a, h], [b, 0, c, h], [d, 0, end, h]],
+            7 => vec![
+                [end - a, 0, end, h],
+                [end - c, 0, end - b, h],
+                [0, 0, end - d, h],
+            ],
+            8 => vec![[0, 0, c - b, h], [c - a, 0, c, h], [d, 0, end, h]],
+            9 => vec![[0, 0, c, h], [d, 0, end, h]],
+            13 if h > px(150.) => vec![
+                [0, 0, px(80.), h - px(76.)],
+                [px(94.), 0, end, h - px(76.)],
+                [0, h - px(62.), end, h],
+            ],
+            _ => vec![[0, 0, end, h]],
         };
-        let region = if split != 0 {
-            let [a, b, c, d] = columns(w).map(px);
-            let diameter = (w * 0.027).clamp(36., 54.);
-            let big = (diameter * 1.55).min(82.);
-            let end = r.right;
-            let (first, second, third) = match split {
-                7 => (
-                    round(end - a, end, diameter),
-                    round(end - c, end - b, diameter),
-                    round(0, end - d, big),
-                ),
-                8 => (
-                    round(0, c - b, diameter),
-                    round(c - a, c, diameter),
-                    round(d, end, big),
-                ),
-                9 => (round(0, c, diameter), round(d, end, big), null_mut()),
-                _ => (
-                    round(0, a, diameter),
-                    round(b, c, diameter),
-                    round(d, end, big),
-                ),
-            };
-            for part in [second, third] {
-                if part.is_null() {
-                    continue;
-                }
-                CombineRgn(first, first, part, RGN_OR);
-                DeleteObject(part);
-            }
-            first
-        } else {
-            round(0, r.right, 38.)
-        };
-        if SetWindowRgn(hwnd, region, 1) == 0 {
-            DeleteObject(region);
-        }
+        crate::edges::apply(hwnd, end, h, &panes, px(CORNERS.get() as f64));
     }
 }
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -131,6 +113,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 0
             }
             WM_SIZE | WM_MOVE => {
+                crate::edges::follow(hwnd);
                 if msg == WM_SIZE {
                     shape(hwnd);
                 }
@@ -161,6 +144,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         y: a.bottom - a.top,
                     };
                 }
+                0
+            }
+            CURVE => {
+                CORNERS.set(wp.min(40) as u32);
+                shape(hwnd);
                 0
             }
             BLUR => {
@@ -203,7 +191,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             0,
                         );
                     }
-                    5..=9 => {
+                    5..=9 | 13 => {
                         CUT.set(if wp == 6 { 0 } else { wp });
                         shape(hwnd);
                     }
@@ -221,6 +209,7 @@ fn setting(message: &str) -> Option<(u32, usize)> {
     let n: usize = value.parse().ok()?;
     match (key, n) {
         ("zoom", 70..=130) => Some((ZOOM, n)),
+        ("corners", 0..=40) => Some((CURVE, n)),
         ("blur", 0..=48) => Some((BLUR, n)),
         _ => None,
     }
@@ -347,6 +336,8 @@ pub fn run() -> io::Result<()> {
                     "studio",
                     "update",
                     "cancel-update",
+                    "reserved",
+                    "compact",
                 ]
                 .iter()
                 .position(|v| *v == req.body()) else {
@@ -369,7 +360,7 @@ pub fn run() -> io::Result<()> {
         let mut updater = crate::updater::Updater::default();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            if msg.hwnd == hwnd && msg.message == ACTION && msg.wParam >= 10 {
+            if msg.hwnd == hwnd && msg.message == ACTION && (10..=12).contains(&msg.wParam) {
                 updater.handle(hwnd, msg.wParam, &view);
                 continue;
             }

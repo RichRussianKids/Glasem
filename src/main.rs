@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 //! Two isolated profiles. Telegram Web and the Qt client own their respective
 //! Telegram authentication, network access, updates and account storage.
+mod edges;
 mod glass;
 mod settings;
 mod updater;

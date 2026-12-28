@@ -1,15 +1,15 @@
 // No account data is needed. Only our display preferences are persisted.
 function preferences(bar, change) {
   const key = 'glasem.appearance.v1';
-  const defaults = { layout:'panels', zoom:90, blur:24, enabled:true, color:'#244869', tint:0, auto:false };
+  const defaults = { layout:'panels', zoom:90, blur:24, corners:22, enabled:true, color:'#244869', tint:0, auto:false };
   let saved;
   try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
   const state = {...defaults};
-  if (['classic','mirror','middle','studio'].includes(saved?.layout)) state.layout = saved.layout;
+  if (['classic','mirror','middle','studio','compact'].includes(saved?.layout)) state.layout = saved.layout;
   if (/^#[0-9a-f]{6}$/i.test(saved?.color)) state.color=saved.color;
   if (saved?.auto===true) state.auto=true;
   if (saved?.enabled === false) state.enabled = false;
-  for (const [k,min,max] of [['zoom',70,130],['blur',1,48],['tint',0,80]]) {
+  for (const [k,min,max] of [['zoom',70,130],['blur',1,48],['tint',0,80],['corners',0,40]]) {
     if (Number.isInteger(saved?.[k]) && saved[k]>=min && saved[k]<=max) state[k]=saved[k];
   }
   const el = (parent, tag, text) => {
@@ -53,6 +53,8 @@ function preferences(bar, change) {
       else {status.textContent=''; send('cancel-update');}
     }
     zoom.value = state.zoom;
+    corners.value=state.corners;
+    curve.textContent=state.corners+' px';
     radius.value = state.blur;
     radius.disabled = !state.enabled;
     percent.textContent = state.zoom+'%';
@@ -70,7 +72,8 @@ function preferences(bar, change) {
     classic:button(modes,'Обычная раскладка Telegram','Telegram',()=>{ state.layout='classic'; commit(); }),
     mirror:button(modes,'Чаты справа','Зеркало',()=>{state.layout='mirror';commit();}),
     middle:button(modes,'Папки между списком и чатом','Центр',()=>{state.layout='middle';commit();}),
-    studio:button(modes,'Горизонтальные папки','Студия',()=>{state.layout='studio';commit();})
+    studio:button(modes,'Горизонтальные папки','Студия',()=>{state.layout='studio';commit();}),
+    compact:button(modes,'Аватары и папки снизу','Компакт',()=>{state.layout='compact';commit();})
   };
   const range = (caption,min,max,step) => {
     const row = el(pane,'label',caption);
@@ -87,6 +90,8 @@ function preferences(bar, change) {
   zoom.oninput=()=>{ percent.textContent=zoom.value+'%'; };
   // Zoom only on release so the thumb stays under the pointer during dragging.
   zoom.onchange=()=>{ state.zoom=Number(zoom.value); commit(); };
+  const [corners,curve]=range('Скругление углов',0,40,1);
+  corners.oninput=()=>{state.corners=Number(corners.value);commit();};
   const label = el(pane,'label');
   const enabledLabel=el(label,'span');
   const enabled = el(label,'input');

@@ -87,13 +87,41 @@
     rail.append(menu);
     const folders = document.createElement('div');
     rail.append(folders);
-    let previous = [], lastMode;
+    folders.addEventListener('wheel',e=>{
+      if (folders.scrollWidth>folders.clientWidth && Math.abs(e.deltaY)>Math.abs(e.deltaX)){
+        e.preventDefault();folders.scrollLeft+=e.deltaY;
+      }
+    },{passive:false});
+    const folderLabel = tab => {
+      const source=tab.querySelector('.text-super') || tab;
+      const read=node=>node.nodeType===3 ? node.data : node.dataset?.stickerEmoji ||
+        node.dataset?.emoji || node.alt || node.getAttribute?.('aria-label') ||
+        Array.from(node.childNodes,read).join('');
+      return read(source).trim();
+    };
+    let previous = [], lastMode, observed;
+    const sidebarChange = new MutationObserver(()=>update());
     const update = () => {
       const root = document.getElementById('main-columns');
-      const active = !style.disabled && root && root.offsetWidth && root.querySelector('#column-center') && root.querySelector('#column-left') && !document.body.classList.contains('has-auth-pages') && innerWidth >= 925;
+      const html=document.documentElement;
+      const left=root?.querySelector('#column-left');
+      if (left && observed!==left) {
+        sidebarChange.disconnect();
+        sidebarChange.observe(left,{attributes:true,attributeFilter:['class']});
+        observed=left;
+      }
+      const ready = root && root.offsetWidth && root.querySelector('#column-center') && left && !document.body.classList.contains('has-auth-pages') && innerWidth>=925;
+      const collapsed=!!ready && left.classList.contains('is-collapsed');
+      const compact=!!ready && (collapsed || html.dataset.gLayout==='compact');
+      const expanded=compact && left.classList.contains('has-open-tabs');
+      html.classList.toggle('g-compact',compact);
+      html.classList.toggle('g-expanded',expanded);
+      style.disabled=html.dataset.gLayout==='classic' && !compact;
+      rail.hidden=style.disabled;
+      const active = ready && !style.disabled;
       const overlay = active && document.querySelector('.popup.active, .popup-container.active, .media-viewer-whole.active, .btn-menu.active, .overlay.active, .contextmenu.active, body.is-overlay-open, body.is-media-viewer-open, body.is-right-column-shown, [role="dialog"][aria-modal="true"]');
       alignStories();
-      const mode = active && !overlay && document.getElementById('glasem-settings').hidden ? document.documentElement.dataset.gLayout : 'solid';
+      const mode = active && !expanded && !overlay && document.getElementById('glasem-settings').hidden ? (compact?'compact':html.dataset.gLayout) : 'solid';
       if (mode !== lastMode) { send(mode); lastMode = mode; }
       if (!active) return;
       if (rail.parentElement !== root) root.append(rail);
@@ -103,7 +131,7 @@
       // Mirror the user's real folder tabs only. No chat rows or login fields are inspected.
       const selector = '#folders-tabs .menu-horizontal-div-item';
       const tabs = Array.from(root.querySelectorAll(selector));
-      const labels = tabs.map(el => el.querySelector('.text-super')?.textContent || el.textContent);
+      const labels = tabs.map(folderLabel);
       if (!tabs.length) labels.push(document.documentElement.lang.startsWith('ru') ? 'Чаты' : 'Chats');
       if (labels.length !== previous.length || labels.some((label, i) => label !== previous[i])) {
         previous = labels;
@@ -127,12 +155,17 @@
       }
       Array.from(folders.children).forEach((el,i) => el.classList.toggle('selected', !!tabs[i]?.classList.contains('active')));
     };
-    let scale, radius, timer;
+    let scale, radius, timer, corners;
     preferences(bar, state => {
       style.disabled = state.layout === 'classic';
       rail.hidden = style.disabled;
       const html = document.documentElement;
       html.dataset.gLayout = state.layout;
+      if (corners!==state.corners) {
+        corners=state.corners;
+        html.style.setProperty('--curve',corners+'px');
+        send('corners:'+corners);
+      }
       html.style.setProperty('--g-tint',state.color);
       html.style.setProperty('--g-strength',state.tint+'%');
       html.classList.toggle('g-classic',style.disabled);

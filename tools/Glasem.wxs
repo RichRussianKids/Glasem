@@ -1,0 +1,58 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Glasem" Manufacturer="RichRussianKids" Version="$(var.Version)" Language="1049"
+           UpgradeCode="817a1c9a-8958-4160-a76f-5a9c2a87616a" Scope="perUser" InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="Установлена более новая версия Glasem." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
+    <Icon Id="Logo.exe" SourceFile="$(var.Payload)\Glasem.exe" />
+    <Property Id="ARPPRODUCTICON" Value="Logo.exe" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/RichRussianKids/Glasem" />
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="Programs" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Glasem">
+          <Component Id="Shell" Guid="16a00e17-efb7-4e27-b6be-103cd95f746c">
+            <RegistryValue Root="HKCU" Key="Software\Glasem\Install" Name="Location" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
+            <File Id="GlasemExe" Source="$(var.Payload)\Glasem.exe" />
+            <File Source="$(var.Payload)\Glasem-Ayu.exe" />
+            <File Source="$(var.Payload)\README.txt" />
+            <File Source="$(var.Payload)\LICENSE.txt" />
+            <File Source="$(var.Payload)\Glasem.tdesktop-theme" />
+            <RemoveFile Id="Previous" Name="Glasem.exe.previous" On="uninstall"/>
+            <RemoveFolder Id="RemoveApp" On="uninstall"/>
+          </Component>
+          <Directory Id="Core" Name="core">
+            <Component Id="Engine" Guid="8c1de3cf-9293-43c7-8c85-2f47962267fa">
+              <RegistryValue Root="HKCU" Key="Software\Glasem\Install" Name="Engine" Type="integer" Value="1" KeyPath="yes" />
+              <File Source="$(var.Payload)\core\AyuGram.exe"/>
+              <File Source="$(var.Payload)\core\Updater.exe"/>
+              <RemoveFolder Id="RemoveCore" On="uninstall"/>
+            </Component>
+            <Directory Id="Modules" Name="modules"><Directory Id="X64" Name="x64"><Directory Id="D3D" Name="d3d">
+              <Component Id="Graphics" Guid="67096370-369f-4094-9cfd-ad46989434a5">
+                <RegistryValue Root="HKCU" Key="Software\Glasem\Install" Name="Graphics" Type="integer" Value="1" KeyPath="yes" />
+                <File Source="$(var.Payload)\core\modules\x64\d3d\d3dcompiler_47.dll"/>
+                <RemoveFolder Id="RemoveD3D" On="uninstall"/>
+                <RemoveFolder Id="RemoveX64" Directory="X64" On="uninstall"/>
+                <RemoveFolder Id="RemoveModules" Directory="Modules" On="uninstall"/>
+              </Component>
+            </Directory></Directory></Directory>
+          </Directory>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="Menu" Name="Glasem">
+        <Component Id="Links" Guid="c7828353-70ca-40cb-bd4b-efc7e83c86c6">
+          <RegistryValue Root="HKCU" Key="Software\Glasem\Install" Name="Menu" Type="integer" Value="1" KeyPath="yes" />
+          <Shortcut Id="Web" Name="Glasem" WorkingDirectory="INSTALLFOLDER" Target="[INSTALLFOLDER]Glasem.exe" Icon="Logo.exe" />
+          <Shortcut Id="Ayu" Name="Glasem - AyuGram" WorkingDirectory="INSTALLFOLDER" Target="[INSTALLFOLDER]Glasem-Ayu.exe" Icon="Logo.exe" />
+          <RemoveFolder Id="RemoveMenu" On="uninstall" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main" Title="Glasem">
+      <ComponentRef Id="Shell"/><ComponentRef Id="Engine"/><ComponentRef Id="Graphics"/><ComponentRef Id="Links"/>
+    </Feature>
+  </Package>
+</Wix>
