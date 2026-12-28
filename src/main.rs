@@ -1,8 +1,10 @@
 #![windows_subsystem = "windows"]
-//! Glasem owns visual presentation only. The official Qt client owns all
+//! Two isolated profiles. Telegram Web and the Qt client own their respective
 //! Telegram authentication, network access, updates and account storage.
 mod glass;
 mod settings;
+mod wallpaper;
+mod web;
 use std::os::windows::{
     ffi::OsStringExt,
     io::{FromRawHandle, OwnedHandle},
@@ -81,6 +83,13 @@ fn resume_engine(pid: u32, client: &Path) -> io::Result<OwnedHandle> {
     Ok(handle)
 }
 fn run() -> io::Result<()> {
+    let ayu = env::current_exe()?
+        .file_stem()
+        .is_some_and(|s| s.eq_ignore_ascii_case("Glasem-Ayu"))
+        || env::args().any(|a| a == "--ayu" || a.starts_with("--resume="));
+    if !ayu {
+        return web::run();
+    }
     if settings::show_running() {
         return Ok(());
     }

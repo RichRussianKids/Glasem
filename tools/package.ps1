@@ -33,12 +33,13 @@ try {
         $expected = '69aab831164169a6713314bb06792314d4e3af8fba6f1cfbdf2cdcbf44364684'
         if ((Get-FileHash $Archive).Hash -ne $expected) { throw 'Unexpected upstream archive digest.' }
         Expand-Archive -LiteralPath $Archive -DestinationPath $core
-        $name = 'Glasem-0.2.1-win64.zip'
+        $name = 'Glasem-0.3.0-win64.zip'
     }
     cargo build --locked --release
     if ($LASTEXITCODE) { throw 'Glasem host build failed.' }
     $target = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
     Copy-Item -LiteralPath (Join-Path $target 'release/glasem.exe') -Destination (Join-Path $payload 'Glasem.exe')
+    Copy-Item -LiteralPath (Join-Path $payload 'Glasem.exe') -Destination (Join-Path $payload 'Glasem-Ayu.exe')
     Copy-Item -LiteralPath 'desktop/Telegram/Resources/Glasem.tdesktop-theme' -Destination $payload
     Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $payload 'LICENSE.txt')
     Copy-Item -LiteralPath 'README.md' -Destination (Join-Path $payload 'README.txt')

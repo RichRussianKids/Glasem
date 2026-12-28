@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Glasem · Layout test</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:white;font:15px "Segoe UI"}
+#main-columns,.chat{height:100vh;position:relative}
+.input-search-input{padding:9px 13px;width:100%;font:inherit}
+.chatlist-chat{padding:14px 5%;display:flex;align-items:center;gap:11px}
+.avatar{width:clamp(42px,2.74vw,53px);aspect-ratio:1;border-radius:100%;background:#ddd}
+.row-subtitle{margin-top:3px}
+.chat-utils button{background:none;border:0;color:#ddd;font-size:23px}
+.bubbles{position:absolute;display:flex;flex-direction:column;justify-content:end;pointer-events:none}
+.bubbles-inner{display:flex;flex-direction:column;gap:21px;padding-bottom:calc(var(--g-bottom) + 82px)}
+.bubble-content{padding:8px 30px;background:var(--message-background-color)}
+.is-out{align-self:end}.is-in{align-self:start}
+.chat-input-main{position:absolute}.chat-input-wrapper{height:53px}
+</style>
+<body>
+<div id="page-chats"><div id="main-columns">
+<div id="column-left"><div class="item-main">
+<div class="main-search-row"><div class="input-search"><input class="input-search-input" placeholder="Search"></div></div>
+<ul class="chatlist">
+<li class="chatlist-chat"><div class="avatar"></div><div><div class="row-title">Archived chats</div><div class="row-subtitle">Preview 1, Preview 2, Preview 3</div></div></li>
+<li class="chatlist-chat"><div class="avatar"></div><div><div class="row-title">Contact</div><div class="row-subtitle">Message preview</div></div></li>
+</ul>
+<div id="folders-tabs" hidden><div class="menu-horizontal-div-item">Folder</div><div class="menu-horizontal-div-item">Folder</div><div class="menu-horizontal-div-item">Folder</div></div>
+</div></div>
+<div id="column-center"><div class="chat active">
+<div class="topbar"><div class="chat-info-container">
+<div class="chat-info"><div class="person"><div class="person-avatar avatar"></div><div class="content"><div class="title">Contact</div><div class="bottom">Last seen recently</div></div></div></div>
+<div class="chat-utils"><button class="btn-icon">✆</button><button class="btn-icon">⚲</button><button class="btn-icon">⋮</button></div></div></div>
+<div class="bubbles"><div class="bubbles-inner">
+<div class="bubble is-out"><div class="bubble-content">Hello!</div></div>
+<div class="bubble is-in"><div class="bubble-content">Hello!</div></div>
+</div></div>
+<div class="chat-input-main"><div class="chat-input-wrapper"></div></div>
+</div></div></div></div></body>
