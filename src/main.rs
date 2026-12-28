@@ -726,3 +726,61 @@ impl Glasem {
         ctx.request_repaint_after(Duration::from_millis(32));
     }
 }
+#[test]
+fn profile_from_thread_header() {
+    let ctx = Context::default();
+    setup(&ctx);
+    let mut app = Glasem {
+        link: Link {
+            tx: tokio::sync::mpsc::unbounded_channel().0,
+            rx: std::sync::mpsc::channel().1,
+            ghost: Default::default(),
+        },
+        prefs: Settings::default(),
+        account: Account::default(),
+        glass: Default::default(),
+        updater: Default::default(),
+        compact: false,
+        system_blur: Default::default(),
+        tab: 0,
+        pattern: None,
+        settings: false,
+        acrylic: true,
+        pending: None,
+        error: String::new(),
+        next_sync: Instant::now(),
+        ticks: 0,
+        confirm_exit: false,
+    };
+    app.demo();
+    let pos = pos2(860., 111.);
+    let button = |pressed| eframe::egui::Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for events in [
+        vec![],
+        vec![],
+        vec![eframe::egui::Event::PointerMoved(pos)],
+        vec![button(true)],
+        vec![button(false)],
+        vec![],
+    ] {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200., 822.))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            TopBottomPanel::top("title")
+                .show_separator_line(false)
+                .frame(Frame::NONE.inner_margin(Margin::symmetric(8, 2)))
+                .show(ctx, |ui| app.title(ui));
+            app.workspace(ctx);
+            app.profile_view(ctx);
+        });
+    }
+    assert_eq!(app.account.profile.unwrap().chat.id, 1);
+}
