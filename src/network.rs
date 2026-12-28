@@ -40,6 +40,9 @@ use std::{
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub enum Request {
+    Download(i64, i32, std::path::PathBuf),
+    Gallery(i64, crate::gallery::Tab, i32),
+    Change(i64, crate::profile::Change),
     Profile(i64),
     Mark(i64, bool),
     Offline,
@@ -51,12 +54,15 @@ pub enum Request {
     Code(String),
     Password(String),
     Logout,
-    Dialogs(usize),
+    Dialogs(bool),
     History(i64, i32, bool),
     Send(i64, Draft, bool, bool),
     Photo(i64, i32),
 }
 pub enum Event {
+    Downloaded,
+    Gallery(i64, crate::gallery::Tab, Option<Vec<crate::gallery::Item>>),
+    Changed(i64, crate::profile::Change),
     Profile(i64, Option<crate::profile::Details>),
     Presence(i64, crate::profile::Presence),
     Marked(i64, bool),
@@ -71,7 +77,7 @@ pub enum Event {
     Live(i64, Bubble),
     Removed(Option<i64>, Vec<i32>),
     StreamFailed,
-    Dialogs(Vec<Chat>, Vec<(usize, String)>),
+    Dialogs(Vec<Chat>, Vec<(usize, String)>, bool, bool),
     Avatar(i64, egui::ColorImage),
     History(i64, i32, Vec<Bubble>, bool),
     Sent(i64),
@@ -97,6 +103,32 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
         rt.block_on(async move {
             let mut worker = Worker::default();
             while let Some(request) = requests.recv().await {
+                if let Request::Gallery(id, tab, offset) = request {
+                    if let Some(t) = worker.gallery_task.take() {
+                        t.abort();
+                    }
+                    if id == 0 {
+                        continue;
+                    }
+                    let target = (worker.client(), worker.peer(id));
+                    let events = events.clone();
+                    let ctx = ctx.clone();
+                    worker.gallery_task = Some(tokio::spawn(async move {
+                        let page = match target {
+                            (Ok(client), Ok(peer)) => tokio::time::timeout(
+                                Duration::from_secs(30),
+                                crate::gallery::load(&client, peer, tab, offset, &ctx),
+                            )
+                            .await
+                            .ok()
+                            .and_then(Result::ok),
+                            _ => None,
+                        };
+                        let _ = events.send(Event::Gallery(id, tab, page));
+                        ctx.request_repaint();
+                    }));
+                    continue;
+                }
                 if let Request::Profile(id) = request {
                     if let Some(task) = worker.profile_task.take() {
                         task.abort();
@@ -139,8 +171,10 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
                     }
                     continue;
                 }
-                let wait = if matches!(request, Request::Send(_, Draft { file: Some(_), .. }, _, _))
-                {
+                let wait = if matches!(
+                    request,
+                    Request::Download(..) | Request::Send(_, Draft { file: Some(_), .. }, _, _)
+                ) {
                     300
                 } else {
                     35
@@ -173,6 +207,8 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
 
 #[derive(Default)]
 struct Worker {
+    gallery_task: Option<tokio::task::JoinHandle<()>>,
+    cursor: Option<grammers_client::client::DialogIter>,
     filters: Vec<tl::enums::DialogFilter>,
     filter_time: Option<std::time::Instant>,
     avatar_tx: Option<UnboundedSender<(i64, Peer)>>,
@@ -192,6 +228,9 @@ struct Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
+        if let Some(t) = self.gallery_task.take() {
+            t.abort();
+        }
         if let Some(task) = self.profile_task.take() {
             task.abort();
         }
@@ -360,7 +399,11 @@ impl Worker {
 
     async fn handle(&mut self, r: Request, ghost: &AtomicBool) -> Result<Event> {
         match r {
-            Request::Offline | Request::Profile(_) => unreachable!(),
+            Request::Offline | Request::Profile(_) | Request::Gallery(..) => unreachable!(),
+            Request::Change(id, change) => {
+                crate::profile::change(self.client()?, self.peer(id)?, &change).await?;
+                Ok(Event::Changed(id, change))
+            }
             Request::Mark(id, read) => {
                 let client = self.client()?;
                 let peer = self.peer(id)?;
@@ -455,7 +498,7 @@ impl Worker {
                 storage::clear()?;
                 Ok(Event::SignedOut)
             }
-            Request::Dialogs(n) => {
+            Request::Dialogs(next) => {
                 if self.filter_time.is_none_or(|t| t.elapsed().as_secs() > 120) {
                     if let Ok(tl::enums::messages::DialogFilters::Filters(list)) = self
                         .client()?
@@ -466,9 +509,18 @@ impl Worker {
                     }
                     self.filter_time = Some(std::time::Instant::now());
                 }
-                let mut dialogs = self.client()?.iter_dialogs().limit(n);
+                let mut dialogs = if next {
+                    self.cursor.take().context("Обновите список чатов")?
+                } else {
+                    self.client()?.iter_dialogs()
+                };
+                let mut more = true;
                 let mut chats = Vec::new();
-                while let Some(d) = dialogs.next().await? {
+                for _ in 0..100 {
+                    let Some(d) = dialogs.next().await? else {
+                        more = false;
+                        break;
+                    };
                     let Some(id) = d.peer_id().bot_api_dialog_id() else {
                         continue;
                     };
@@ -507,6 +559,11 @@ impl Worker {
                     };
                     let last = d.last_message.as_ref().map(bubble).unwrap_or_default();
                     chats.push(Chat {
+                        phone: match d.peer() {
+                            Peer::User(u) => u.phone().unwrap_or_default().into(),
+                            _ => String::new(),
+                        },
+                        muted,
                         username: d.peer().username().unwrap_or_default().into(),
                         verified: matches!(d.peer(),Peer::User(u) if u.verified()),
                         presence: match d.peer() {
@@ -533,7 +590,13 @@ impl Worker {
                         channel: matches!(d.peer(), Peer::Channel(_)),
                     });
                 }
-                Ok(Event::Dialogs(chats, crate::folders::names(&self.filters)))
+                self.cursor = more.then_some(dialogs);
+                Ok(Event::Dialogs(
+                    chats,
+                    crate::folders::names(&self.filters),
+                    next,
+                    more,
+                ))
             }
             Request::History(id, before, read) => {
                 let client = self.client()?;
@@ -575,6 +638,40 @@ impl Worker {
                     client.send_message(peer, msg).await?;
                 }
                 Ok(Event::Sent(id))
+            }
+            Request::Download(id, mid, path) => {
+                let client = self.client()?;
+                let rows = client.get_messages_by_id(self.peer(id)?, &[mid]).await?;
+                let m = rows
+                    .first()
+                    .and_then(Option::as_ref)
+                    .context("Сообщение недоступно")?;
+                ensure!(
+                    matches!(&m.raw,tl::enums::Message::Message(v) if !v.noforwards && v.ttl_period.is_none()),
+                    "Сохранение недоступно"
+                );
+                let media = m.media().context("Нет вложения")?;
+                ensure!(
+                    media.size().is_some_and(|s| s <= 256 * 1024 * 1024),
+                    "Размер файла неизвестен или превышает 256 МБ"
+                );
+                ensure!(!path.exists(), "Выберите новое имя файла");
+                let mut stream = client.iter_download(&media);
+                let temp =
+                    tempfile::NamedTempFile::new_in(path.parent().context("Выберите папку")?)?;
+                let mut file = tokio::fs::File::from_std(temp.reopen()?);
+                use tokio::io::AsyncWriteExt;
+                let mut n = 0usize;
+                while let Some(bytes) = stream.next().await? {
+                    n += bytes.len();
+                    ensure!(n <= 256 * 1024 * 1024, "Файл слишком большой");
+                    file.write_all(&bytes).await?;
+                }
+                file.flush().await?;
+                drop(file);
+                ensure!(media.size() == Some(n), "Загрузка прервалась");
+                temp.persist_noclobber(path)?;
+                Ok(Event::Downloaded)
             }
             Request::Photo(id, mid) => {
                 let client = self.client()?;

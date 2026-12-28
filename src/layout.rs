@@ -20,7 +20,7 @@ impl Glasem {
     }
     fn menu(&mut self, ui: &mut Ui) {
         ui.visuals_mut().button_frame = false;
-        ui.menu_button(RichText::new("☰").size(19.), |ui| {
+        let menu = ui.menu_button(RichText::new("   ").size(18.), |ui| {
             ui.set_min_width(202.);
             ui.strong("Glasem");
             ui.separator();
@@ -64,6 +64,13 @@ impl Glasem {
                 ui.close();
             }
         });
+        let c = menu.response.rect.center();
+        for y in [-5., 0., 5.] {
+            ui.painter().line_segment(
+                [c + vec2(-8., y), c + vec2(8., y)],
+                Stroke::new(1.5_f32, INK),
+            );
+        }
     }
     fn folders(&mut self, ui: &mut Ui, across: bool) {
         let builtins = [

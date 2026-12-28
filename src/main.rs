@@ -1,8 +1,10 @@
 #![windows_subsystem = "windows"]
+mod air;
 mod archive;
 mod art;
 mod backdrop;
 mod folders;
+mod gallery;
 mod layout;
 mod model;
 mod network;
@@ -102,7 +104,8 @@ struct Account {
     query: String,
     find: Option<String>,
     exhausted: bool,
-    limit: usize,
+    listed: bool,
+    queued: Option<i64>,
     more: bool,
     revealed: std::collections::HashSet<i64>,
 }
@@ -214,9 +217,13 @@ impl Glasem {
     }
     fn refresh(&mut self) {
         self.next_sync = Instant::now() + Duration::from_secs(8);
-        self.request(Request::Dialogs(self.account.limit.max(100)));
+        self.request(Request::Dialogs(false));
     }
     fn select(&mut self, id: i64) {
+        if matches!(self.pending, Some(Request::Dialogs(_))) {
+            self.account.queued = Some(id);
+            return;
+        }
         if self.pending.is_some() {
             return;
         }
@@ -258,10 +265,47 @@ impl Glasem {
                     | Event::Status(_)
                     | Event::Presence(..)
                     | Event::Profile(..)
+                    | Event::Gallery(..)
             ) {
                 self.pending = None;
             }
             match event {
+                Event::Downloaded => {
+                    if let Some(c) = self.account.profile.as_mut() {
+                        c.saved = true;
+                    }
+                }
+                Event::Gallery(id, tab, page) => {
+                    if let Some(c) = self
+                        .account
+                        .profile
+                        .as_mut()
+                        .filter(|c| c.chat.id == id && c.tab == tab)
+                    {
+                        c.busy = false;
+                        if let Some(items) = page {
+                            c.more = items.len() == gallery::PAGE;
+                            c.items.extend(items);
+                        } else {
+                            c.failed = true;
+                        }
+                    }
+                }
+                Event::Changed(id, change) => {
+                    if let Some(chat) = self.account.chats.iter_mut().find(|c| c.id == id) {
+                        match change {
+                            profile::Change::Mute(muted) => chat.muted = muted,
+                            profile::Change::Name(first, last) => {
+                                if let Some(card) =
+                                    self.account.profile.as_mut().filter(|c| c.chat.id == id)
+                                {
+                                    card.edit = None;
+                                }
+                                chat.name = format!("{first} {last}").trim().to_owned()
+                            }
+                        }
+                    }
+                }
                 Event::Presence(id, status) => {
                     if let Some(chat) = self.account.chats.iter_mut().find(|c| c.id == id) {
                         chat.presence = status;
@@ -364,7 +408,7 @@ impl Glasem {
                         archive: archive.unwrap_or_default(),
                         filter: usize::from(self.prefs.hide_all),
                         stage: Stage::Chats,
-                        limit: 100,
+
                         ..Default::default()
                     };
                     self.refresh();
@@ -379,15 +423,38 @@ impl Glasem {
                         .avatars
                         .insert(id, ctx.load_texture("avatar", img, TextureOptions::LINEAR));
                 }
-                Event::Dialogs(chats, folders) => {
+                Event::Dialogs(mut chats, folders, next, more) => {
+                    let mut ids = std::collections::HashSet::new();
+                    if next {
+                        ids.extend(self.account.chats.iter().map(|c| c.id));
+                        chats.retain(|c| ids.insert(c.id));
+                        self.account.more = more && !chats.is_empty();
+                        self.account.listed = !self.account.more;
+                        self.account.chats.extend(chats);
+                        if let Some(id) = self.account.queued.take() {
+                            self.select(id);
+                        }
+                        continue;
+                    }
                     if self.account.filter >= 100
                         && !folders.iter().any(|(id, _)| *id == self.account.filter)
                     {
                         self.account.filter = 0;
                     }
                     self.account.folders = folders;
-                    self.account.more = chats.len() >= self.account.limit;
+                    chats.retain(|c| ids.insert(c.id));
+                    self.account.more = more && !self.account.listed;
+                    if !more {
+                        self.account.listed = true;
+                    }
+                    if more {
+                        chats.extend(self.account.chats.drain(..).filter(|c| ids.insert(c.id)));
+                    }
                     self.account.chats = chats;
+                    if let Some(id) = self.account.queued.take() {
+                        self.select(id);
+                        continue;
+                    }
                     if let Some(id) = self.account.selected {
                         if self.account.chats.iter().any(|c| c.id == id) {
                             let read = self
@@ -459,6 +526,10 @@ impl Glasem {
             self.error = format!("Ошибка сохранения истории. {e}");
         }
         if self.account.stage == Stage::Chats {
+            if self.account.more && self.pending.is_none() && self.error.is_empty() {
+                self.account.more = false;
+                self.request(Request::Dialogs(true));
+            }
             if Instant::now() >= self.next_sync
                 && self.pending.is_none()
                 && self.error.is_empty()
@@ -575,7 +646,7 @@ impl eframe::App for Glasem {
         }
         self.updater.tick(ctx, self.prefs.auto);
         let native = !self.prefs.wallpaper && self.prefs.frost;
-        self.acrylic = self.system_blur.sync(frame, native);
+        self.glass.panels.borrow_mut().clear();
         if ctx.input(|i| i.modifiers.alt && i.pointer.primary_pressed()) {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
@@ -635,6 +706,17 @@ impl eframe::App for Glasem {
         if self.settings {
             self.preferences(ctx);
         }
+        let mut panels = self.glass.panels.borrow_mut();
+        if !split {
+            panels.push(rect);
+        }
+        self.acrylic = self.system_blur.update(
+            frame,
+            &panels,
+            if native { self.prefs.blur } else { 0 },
+            self.prefs.curve as f32,
+            ctx.pixels_per_point(),
+        );
         if split {
             return;
         }
@@ -726,11 +808,9 @@ impl Glasem {
         ctx.request_repaint_after(Duration::from_millis(32));
     }
 }
-#[test]
-fn profile_from_thread_header() {
-    let ctx = Context::default();
-    setup(&ctx);
-    let mut app = Glasem {
+#[cfg(test)]
+fn test_app() -> Glasem {
+    Glasem {
         link: Link {
             tx: tokio::sync::mpsc::unbounded_channel().0,
             rx: std::sync::mpsc::channel().1,
@@ -751,7 +831,51 @@ fn profile_from_thread_header() {
         next_sync: Instant::now(),
         ticks: 0,
         confirm_exit: false,
+    }
+}
+#[test]
+fn all_dialog_pages() {
+    let ctx = Context::default();
+    let mut app = test_app();
+    let (send, recv) = std::sync::mpsc::channel();
+    let (requests, mut responses) = tokio::sync::mpsc::unbounded_channel();
+    app.link.rx = recv;
+    app.link.tx = requests;
+    app.account.stage = Stage::Chats;
+    app.next_sync = Instant::now() + Duration::from_secs(60);
+    let page = |a, b| {
+        (a..=b)
+            .map(|id| Chat {
+                id,
+                ..Default::default()
+            })
+            .collect::<Vec<_>>()
     };
+    for (a, b, next, more) in [
+        (1, 100, false, true),
+        (100, 199, true, true),
+        (200, 228, true, false),
+    ] {
+        send.send(Event::Dialogs(page(a, b), vec![], next, more))
+            .unwrap();
+        app.update_network(&ctx);
+        assert_eq!(
+            matches!(responses.try_recv(), Ok(Request::Dialogs(true))),
+            more
+        );
+    }
+    assert_eq!(app.account.chats.len(), 228);
+    send.send(Event::Dialogs(page(1, 100), vec![], false, true))
+        .unwrap();
+    app.update_network(&ctx);
+    assert_eq!(app.account.chats.len(), 228);
+    assert!(responses.try_recv().is_err());
+}
+#[test]
+fn profile_from_thread_header() {
+    let ctx = Context::default();
+    setup(&ctx);
+    let mut app = test_app();
     app.demo();
     let pos = pos2(860., 111.);
     let button = |pressed| eframe::egui::Event::PointerButton {

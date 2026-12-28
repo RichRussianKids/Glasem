@@ -280,9 +280,9 @@ impl Glasem {
                         save|=ui.selectable_value(&mut self.prefs.wallpaper,true,"Статичные обои").changed();
                     });
                     if !self.prefs.wallpaper&&self.prefs.frost&&!self.acrylic{ui.small("Windows не включила размытие. Проверьте эффекты прозрачности.");}
-                    if self.prefs.wallpaper{
+                    if self.prefs.wallpaper||!self.system_blur.fallback(){
                         save|=ui.add_enabled(self.prefs.frost,Slider::new(&mut self.prefs.blur,1..=48).suffix(" px").text("Сила размытия")).changed();
-                    }else{ui.small("Показывать окна за Glasem в реальном времени. Радиус размытия задаёт Windows.");}
+                    }else{ui.small("Air недоступен. Используется системный Acrylic с фиксированным радиусом.");}
                     ui.horizontal(|ui|{
                         save|=ui.color_edit_button_srgb(&mut self.prefs.color).changed();
                         save|=ui.add(Slider::new(&mut self.prefs.tint,0..=80).suffix("%").text("Tint")).changed();
@@ -604,21 +604,8 @@ impl Glasem {
                 if shown == 0 && self.pending.is_none() {
                     ui.label("Чаты не найдены");
                 }
-                if self.account.more
-                    && ui
-                        .add_enabled(
-                            self.pending.is_none(),
-                            Button::new(if self.compact {
-                                "Ещё"
-                            } else {
-                                "Загрузить ещё"
-                            })
-                            .frame(false),
-                        )
-                        .clicked()
-                {
-                    self.account.limit += 100;
-                    self.refresh();
+                if matches!(self.pending, Some(Request::Dialogs(true))) {
+                    ui.spinner();
                 }
             });
         if let Some(chat) = profile {

@@ -121,6 +121,8 @@ impl Default for Settings {
 
 #[derive(Clone, Default)]
 pub struct Chat {
+    pub phone: String,
+    pub muted: bool,
     pub username: String,
     pub presence: crate::profile::Presence,
     pub verified: bool,
@@ -253,6 +255,11 @@ pub fn demo() -> (Vec<Chat>, Vec<Bubble>) {
             channel: i == 7,
             own_dialog: i == 3,
             username: format!("demo_{}", i + 1),
+            phone: if i == 0 {
+                "12025550146".into()
+            } else {
+                String::new()
+            },
             presence: if i == 0 {
                 crate::profile::Presence::Online(i32::MAX)
             } else {

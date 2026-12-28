@@ -45,6 +45,7 @@ use eframe::egui::*;
 
 #[derive(Default)]
 pub struct Glass {
+    pub panels: std::cell::RefCell<Vec<Rect>>,
     source: Option<RgbImage>,
     original: Option<TextureHandle>,
     filtered: Option<(u8, TextureHandle)>,
@@ -117,6 +118,7 @@ impl Glass {
         }
     }
     pub fn panel(&self, p: &Painter, r: Rect, s: &Settings) {
+        self.panels.borrow_mut().push(r);
         let radius = s.curve.min(40);
         if s.wallpaper {
             let img = if s.frost && s.blur > 0 {

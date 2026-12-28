@@ -1,0 +1,328 @@
+use eframe::egui::Rect;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::{
+    Foundation::{IPropertyValue, PropertyValue},
+    Graphics::Effects::*,
+    System::DispatcherQueueController,
+    UI::Composition::{Desktop::DesktopWindowTarget, *},
+    Win32::{
+        Foundation::HWND,
+        Graphics::Dwm::*,
+        System::WinRT::{Composition::ICompositorDesktopInterop, Graphics::Direct2D::*, *},
+    },
+    core::*,
+};
+use windows_numerics::{Vector2, Vector3};
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct Blur {
+    source: CompositionEffectSourceParameter,
+    radius: f32,
+}
+impl IGraphicsEffectSource_Impl for Blur_Impl {}
+impl IGraphicsEffect_Impl for Blur_Impl {
+    fn Name(&self) -> Result<HSTRING> {
+        Ok("Blur".into())
+    }
+    fn SetName(&self, _: &HSTRING) -> Result<()> {
+        Ok(())
+    }
+}
+impl IGraphicsEffectD2D1Interop_Impl for Blur_Impl {
+    fn GetEffectId(&self) -> Result<GUID> {
+        Ok(GUID::from_u128(0x1feb6d69_2fe6_4ac9_8c58_1d7f93e7a6a5))
+    }
+    fn GetNamedPropertyMapping(
+        &self,
+        _: &PCWSTR,
+        _: *mut u32,
+        _: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
+    ) -> Result<()> {
+        Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)))
+    }
+    fn GetPropertyCount(&self) -> Result<u32> {
+        Ok(3)
+    }
+    fn GetProperty(&self, i: u32) -> Result<IPropertyValue> {
+        match i {
+            0 => PropertyValue::CreateSingle(self.radius)?,
+            1 | 2 => PropertyValue::CreateUInt32(1)?,
+            _ => return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32))),
+        }
+        .cast()
+    }
+    fn GetSourceCount(&self) -> Result<u32> {
+        Ok(1)
+    }
+    fn GetSource(&self, i: u32) -> Result<IGraphicsEffectSource> {
+        if i != 0 {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
+        }
+        self.source.cast()
+    }
+}
+pub struct Air {
+    layer: Layer,
+    refresh: Option<std::time::Instant>,
+    root: ContainerVisual,
+    _target: DesktopWindowTarget,
+    c: Compositor,
+    _queue: Option<DispatcherQueueController>,
+    last: Vec<Rect>,
+    radius: u8,
+    corner: f32,
+    scale: f32,
+}
+impl Air {
+    pub fn new(frame: &eframe::Frame) -> Result<Self> {
+        let Ok(handle) = frame.window_handle() else {
+            return Err(Error::from_thread());
+        };
+        let RawWindowHandle::Win32(win) = handle.as_raw() else {
+            return Err(Error::from_thread());
+        };
+        let layer = Layer::new(win.hwnd.get() as _)?;
+        let hwnd = HWND(layer.back);
+        let on = 1i32;
+        // SAFETY: this is the current UI thread and the window lives as long as the frame.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWINDOWATTRIBUTE(17),
+                std::ptr::from_ref(&on).cast(),
+                4,
+            )?;
+        }
+        let queue = if windows::System::DispatcherQueue::GetForCurrentThread().is_ok() {
+            None
+        } else {
+            Some(unsafe {
+                CreateDispatcherQueueController(DispatcherQueueOptions {
+                    dwSize: std::mem::size_of::<DispatcherQueueOptions>() as _,
+                    threadType: DQTYPE_THREAD_CURRENT,
+                    apartmentType: DQTAT_COM_STA,
+                })?
+            })
+        };
+        let c = Compositor::new()?;
+        let desktop: ICompositorDesktopInterop = c.cast()?;
+        let target = unsafe { desktop.CreateDesktopWindowTarget(hwnd, false)? };
+        let root = c.CreateContainerVisual()?;
+        target.SetRoot(&root)?;
+        Ok(Self {
+            layer,
+            refresh: Some(std::time::Instant::now()),
+            root,
+            _target: target,
+            c,
+            _queue: queue,
+            last: vec![],
+            radius: 0,
+            corner: 0.,
+            scale: 0.,
+        })
+    }
+    pub fn render(&mut self, rects: &[Rect], radius: u8, corner: f32, scale: f32) -> Result<()> {
+        let shown = self.layer.sync(radius > 0);
+        if shown {
+            self.refresh = Some(std::time::Instant::now());
+        }
+        if let Some(t) = self.refresh {
+            for handle in [self.layer.front, self.layer.back] {
+                let none = 1i32;
+                unsafe {
+                    let _ = DwmSetWindowAttribute(
+                        HWND(handle),
+                        DWMWINDOWATTRIBUTE(38),
+                        std::ptr::from_ref(&none).cast(),
+                        4,
+                    );
+                }
+                crate::backdrop::raw_accent(handle, false);
+            }
+            // Clearing the window-wide system backdrop can also unset the host brush.
+            let on = 1i32;
+            unsafe {
+                DwmSetWindowAttribute(
+                    HWND(self.layer.back),
+                    DWMWINDOWATTRIBUTE(17),
+                    std::ptr::from_ref(&on).cast(),
+                    4,
+                )?;
+            }
+            if t.elapsed().as_millis() > 500 {
+                self.refresh = None;
+            }
+        }
+        if self.last == rects
+            && self.radius == radius
+            && self.corner == corner
+            && self.scale == scale
+        {
+            return Ok(());
+        }
+        let children = self.root.Children()?;
+        children.RemoveAll()?;
+        if radius > 0 {
+            let name = HSTRING::from("desktop");
+            let effect: IGraphicsEffect = Blur {
+                source: CompositionEffectSourceParameter::Create(&name)?,
+                radius: radius as f32,
+            }
+            .into();
+            let brush = self.c.CreateEffectFactory(&effect)?.CreateBrush()?;
+            brush.SetSourceParameter(&name, &self.c.CreateHostBackdropBrush()?)?;
+            for r in rects.iter().filter(|r| r.is_positive()) {
+                let sprite = self.c.CreateSpriteVisual()?;
+                let size = Vector2 {
+                    X: r.width() * scale,
+                    Y: r.height() * scale,
+                };
+                sprite.SetSize(size)?;
+                sprite.SetOffset(Vector3 {
+                    X: r.left() * scale,
+                    Y: r.top() * scale,
+                    Z: 0.,
+                })?;
+                let shape = self.c.CreateRoundedRectangleGeometry()?;
+                shape.SetSize(size)?;
+                let cr = (corner * scale).min(size.X.min(size.Y) * 0.5);
+                shape.SetCornerRadius(Vector2 { X: cr, Y: cr })?;
+                sprite.SetClip(&self.c.CreateGeometricClipWithGeometry(&shape)?)?;
+                sprite.SetBrush(&brush)?;
+                children.InsertAtTop(&sprite)?;
+            }
+        }
+        self.last = rects.to_vec();
+        self.radius = radius;
+        self.scale = scale;
+        self.corner = corner;
+        Ok(())
+    }
+}
+
+use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+type Handle = windows_sys::Win32::Foundation::HWND;
+struct Layer {
+    front: Handle,
+    back: Handle,
+}
+impl Layer {
+    fn new(front: Handle) -> Result<Self> {
+        let null = std::ptr::null_mut();
+        // A no-redirection surface hosts only the compositor tree, behind the GL client.
+        let back = unsafe {
+            wm::CreateWindowExW(
+                wm::WS_EX_TRANSPARENT
+                    | wm::WS_EX_NOREDIRECTIONBITMAP
+                    | wm::WS_EX_TOOLWINDOW
+                    | wm::WS_EX_NOACTIVATE,
+                windows_sys::core::w!("STATIC"),
+                std::ptr::null(),
+                wm::WS_POPUP | wm::WS_DISABLED,
+                0,
+                0,
+                1,
+                1,
+                null,
+                null,
+                null,
+                null,
+            )
+        };
+        if back.is_null() {
+            return Err(Error::from_thread());
+        }
+        unsafe {
+            SetWindowSubclass(front, track, 1, back as usize);
+        }
+        Ok(Self { front, back })
+    }
+    fn sync(&self, show: bool) -> bool {
+        unsafe {
+            let mut r = Default::default();
+            let mut b = Default::default();
+            if !show
+                || wm::IsIconic(self.front) != 0
+                || wm::IsWindowVisible(self.front) == 0
+                || wm::GetWindowRect(self.front, &mut r) == 0
+            {
+                if wm::IsWindowVisible(self.back) != 0 {
+                    wm::ShowWindow(self.back, wm::SW_HIDE);
+                }
+                return false;
+            }
+            let hidden = wm::IsWindowVisible(self.back) == 0;
+            wm::GetWindowRect(self.back, &mut b);
+            if b.left != r.left
+                || b.top != r.top
+                || b.right != r.right
+                || b.bottom != r.bottom
+                || wm::GetWindow(self.front, wm::GW_HWNDNEXT) != self.back
+                || wm::IsWindowVisible(self.back) == 0
+            {
+                wm::SetWindowPos(
+                    self.back,
+                    self.front,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    wm::SWP_NOACTIVATE | wm::SWP_SHOWWINDOW | wm::SWP_NOOWNERZORDER,
+                );
+            }
+            hidden
+        }
+    }
+}
+impl Drop for Layer {
+    fn drop(&mut self) {
+        unsafe {
+            RemoveWindowSubclass(self.front, track, 1);
+            wm::DestroyWindow(self.back);
+        }
+    }
+}
+
+type Handler = unsafe extern "system" fn(Handle, u32, usize, isize, usize, usize) -> isize;
+#[link(name = "comctl32")]
+unsafe extern "system" {
+    fn SetWindowSubclass(h: Handle, handler: Handler, id: usize, data: usize) -> i32;
+    fn RemoveWindowSubclass(h: Handle, handler: Handler, id: usize) -> i32;
+    fn DefSubclassProc(h: Handle, msg: u32, w: usize, l: isize) -> isize;
+}
+// Never store Rust references in the window. Both handles belong to this UI thread.
+unsafe extern "system" fn track(
+    h: Handle,
+    msg: u32,
+    w: usize,
+    l: isize,
+    _: usize,
+    data: usize,
+) -> isize {
+    unsafe {
+        let back = data as Handle;
+        if matches!(
+            msg,
+            wm::WM_WINDOWPOSCHANGED | wm::WM_SHOWWINDOW | wm::WM_DESTROY
+        ) && wm::IsWindowVisible(back) != 0
+        {
+            if wm::IsIconic(h) != 0 || wm::IsWindowVisible(h) == 0 || msg == wm::WM_DESTROY {
+                wm::ShowWindow(back, wm::SW_HIDE);
+            } else {
+                let mut r = Default::default();
+                if wm::GetWindowRect(h, &mut r) != 0 {
+                    wm::SetWindowPos(
+                        back,
+                        h,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        wm::SWP_NOACTIVATE | wm::SWP_NOOWNERZORDER | wm::SWP_NOSENDCHANGING,
+                    );
+                }
+            }
+        }
+        DefSubclassProc(h, msg, w, l)
+    }
+}
