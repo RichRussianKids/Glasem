@@ -20,7 +20,7 @@ pub fn path(file: &str) -> Result<PathBuf> {
     Ok(dir.join(file))
 }
 
-fn dpapi(mut bytes: Vec<u8>, encrypt: bool) -> Result<Vec<u8>> {
+pub(crate) fn dpapi(mut bytes: Vec<u8>, encrypt: bool) -> Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: bytes.len().try_into()?,
         pbData: bytes.as_mut_ptr(),

@@ -204,6 +204,12 @@ impl Glasem {
                                                             .color(MINT),
                                                     );
                                                 }
+                                                if m.deleted {
+                                                    ui.colored_label(
+                                                        Color32::from_rgb(255, 169, 138),
+                                                        "Удалено · локальная копия",
+                                                    );
+                                                }
                                                 if let Some(mid) = m.reply {
                                                     let quote = rows
                                                         .iter()
@@ -284,6 +290,26 @@ impl Glasem {
                                     if ui.button("Копировать").clicked() {
                                         ctx.copy_text(m.text.clone());
                                         ui.close();
+                                    }
+                                    if let Some(edits) = self.account.archive.edits(id, m.id) {
+                                        ui.menu_button("История правок", |ui| {
+                                            ui.set_max_width(320.);
+                                            ScrollArea::vertical().max_height(280.).show(
+                                                ui,
+                                                |ui| {
+                                                    for (index, text) in
+                                                        edits.iter().enumerate().rev()
+                                                    {
+                                                        ui.weak(format!("Версия {}", index + 1));
+                                                        ui.add(Label::new(text.as_str()).wrap());
+                                                        ui.separator();
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    }
+                                    if m.deleted {
+                                        return;
                                     }
                                     if !chat.channel && ui.button("Ответить").clicked() {
                                         reply = Some(m.id);

@@ -24,6 +24,8 @@ impl Silent {
 pub struct Settings {
     pub opacity: u8,
     pub ghost: bool,
+    pub keep_deleted: bool,
+    pub keep_edits: bool,
     pub silent: Silent,
     pub size: f32,
     pub streamer: bool,
@@ -35,6 +37,8 @@ impl Default for Settings {
         Self {
             opacity: 31,
             ghost: false,
+            keep_deleted: false,
+            keep_edits: false,
             silent: Silent::default(),
             size: 16.,
             streamer: false,
@@ -55,8 +59,10 @@ pub struct Chat {
     pub group: bool,
     pub channel: bool,
 }
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Bubble {
+    pub retainable: bool,
+    pub deleted: bool,
     pub id: i32,
     pub sender: String,
     pub own: bool,

@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod archive;
 mod art;
 mod model;
 mod network;
@@ -74,6 +75,7 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    archive: archive::Archive,
     stage: Stage,
     id: String,
     hash: String,
@@ -116,7 +118,7 @@ impl Glasem {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let mut this = Self {
-            link: start(cc.egui_ctx.clone()),
+            link: start(cc.egui_ctx.clone(), prefs.ghost),
             account: Account::default(),
             pattern: compile(&prefs.pattern),
             prefs,
@@ -136,6 +138,9 @@ impl Glasem {
         this
     }
     fn save_prefs(&mut self) {
+        self.link
+            .ghost
+            .store(self.prefs.ghost, std::sync::atomic::Ordering::Release);
         if let Err(e) = storage::path("preferences.json")
             .and_then(|p| Ok(std::fs::write(p, serde_json::to_vec(&self.prefs)?)?))
         {
@@ -206,7 +211,12 @@ impl Glasem {
     }
     fn update_network(&mut self, ctx: &Context) {
         while let Ok(event) = self.link.rx.try_recv() {
-            let op = self.pending.take();
+            if !matches!(
+                event,
+                Event::Live(..) | Event::Removed(..) | Event::StreamFailed
+            ) {
+                self.pending = None;
+            }
             match event {
                 Event::Error(e) => {
                     self.error = e;
@@ -227,13 +237,54 @@ impl Glasem {
                     self.account.code.clear();
                     self.account.stage = Stage::Password;
                 }
-                Event::Ready => {
+                Event::StreamFailed => {
+                    self.error =
+                        "Поток изменений прерван. Перезапустите Glasem для сохранения удалений."
+                            .into()
+                }
+                Event::Live(chat, m) => {
+                    self.account.archive.observe(chat, &m, &self.prefs);
+                    if let Some(rows) = self.account.messages.get_mut(&chat) {
+                        if let Some(old) = rows.iter_mut().find(|r| r.id == m.id) {
+                            if !old.deleted {
+                                *old = m;
+                            }
+                        } else if rows.last().is_none_or(|last| last.id < m.id) {
+                            rows.push(m);
+                        }
+                    }
+                }
+                Event::Removed(scope, ids) => {
+                    self.account
+                        .archive
+                        .remove(scope, &ids, self.prefs.keep_deleted);
+                    for (&chat, rows) in &mut self.account.messages {
+                        if archive::Archive::matches(chat, scope) {
+                            rows.retain(|m| !ids.contains(&m.id));
+                            self.account
+                                .archive
+                                .decorate(chat, rows, self.account.exhausted);
+                        }
+                    }
+                }
+                Event::Ready(uid) => {
+                    let mut archive = archive::Archive::open(uid);
+                    let unavailable = archive.is_err();
+                    if let Ok(ref mut history) = archive {
+                        history.apply(&self.prefs);
+                    }
                     self.account = Account {
+                        archive: archive.unwrap_or_default(),
                         stage: Stage::Chats,
                         limit: 100,
                         ..Default::default()
                     };
                     self.refresh();
+                    if unavailable {
+                        self.error =
+                            "Локальный архив не прочитан. Новые копии останутся только в памяти."
+                                .into();
+                    }
                 }
                 Event::Dialogs(chats) => {
                     self.account.more = chats.len() >= self.account.limit;
@@ -254,11 +305,11 @@ impl Glasem {
                         }
                     }
                 }
-                Event::History(id, before, rows) => {
+                Event::History(id, before, rows, receipt) => {
                     if self.account.selected != Some(id) {
                         continue;
                     }
-                    if matches!(op, Some(Request::History(_, _, true)))
+                    if receipt
                         && let Some(chat) = self.account.chats.iter_mut().find(|c| c.id == id)
                     {
                         chat.unread = 0;
@@ -267,7 +318,13 @@ impl Glasem {
                     if before != 0 || msgs.is_empty() {
                         self.account.exhausted = rows.len() < 50;
                     }
+                    for m in &rows {
+                        self.account.archive.observe(id, m, &self.prefs);
+                    }
                     merge(msgs, rows, before);
+                    self.account
+                        .archive
+                        .decorate(id, msgs, self.account.exhausted);
                 }
                 Event::Sent(id) => {
                     self.account.drafts.remove(&id);
@@ -283,6 +340,9 @@ impl Glasem {
                     );
                 }
             }
+        }
+        if let Err(e) = self.account.archive.flush() {
+            self.error = format!("Ошибка сохранения истории. {e}");
         }
         if self.account.stage == Stage::Chats {
             if Instant::now() >= self.next_sync

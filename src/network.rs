@@ -10,8 +10,10 @@ use grammers_client::{
     peer::Peer,
     sender::ConnectionParams,
     tl,
+    update::Update,
 };
 use grammers_session::{storages::MemorySession, types::PeerRef};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     collections::HashMap,
     sync::{Arc, mpsc},
@@ -34,19 +36,25 @@ pub enum Event {
     Login,
     Code,
     Password,
-    Ready,
+    Ready(i64),
+    Live(i64, Bubble),
+    Removed(Option<i64>, Vec<i32>),
+    StreamFailed,
     Dialogs(Vec<Chat>),
-    History(i64, i32, Vec<Bubble>),
+    History(i64, i32, Vec<Bubble>, bool),
     Sent(i64),
     Photo(i64, i32, egui::ColorImage),
     Error(String),
 }
 pub struct Link {
+    pub ghost: Arc<AtomicBool>,
     pub tx: UnboundedSender<Request>,
     pub rx: mpsc::Receiver<Event>,
 }
 
-pub fn start(ctx: egui::Context) -> Link {
+pub fn start(ctx: egui::Context, enabled: bool) -> Link {
+    let ghost = Arc::new(AtomicBool::new(enabled));
+    let gate = ghost.clone();
     let (tx, mut requests) = unbounded_channel();
     let (events, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -62,17 +70,22 @@ pub fn start(ctx: egui::Context) -> Link {
                 } else {
                     35
                 };
-                let event =
-                    match tokio::time::timeout(Duration::from_secs(wait), worker.handle(request))
-                        .await
-                    {
-                        Ok(Ok(e)) => e,
-                        Ok(Err(e)) => Event::Error(format!("{e:#}")),
-                        Err(_) => Event::Error(
-                            "Время запроса истекло. Проверьте соединение и историю перед повтором."
-                                .into(),
-                        ),
-                    };
+                let event = match tokio::time::timeout(
+                    Duration::from_secs(wait),
+                    worker.handle(request, &gate),
+                )
+                .await
+                {
+                    Ok(Ok(e)) => e,
+                    Ok(Err(e)) => Event::Error(format!("{e:#}")),
+                    Err(_) => Event::Error(
+                        "Время запроса истекло. Проверьте соединение и историю перед повтором."
+                            .into(),
+                    ),
+                };
+                if matches!(event, Event::Ready(_)) {
+                    worker.listen(events.clone(), ctx.clone());
+                }
                 if events.send(event).is_err() {
                     break;
                 }
@@ -80,11 +93,13 @@ pub fn start(ctx: egui::Context) -> Link {
             }
         });
     });
-    Link { tx, rx }
+    Link { tx, rx, ghost }
 }
 
 #[derive(Default)]
 struct Worker {
+    updates: Option<tokio::sync::mpsc::Receiver<grammers_session::updates::UpdatesLike>>,
+    listener: Option<tokio::task::JoinHandle<()>>,
     client: Option<Client>,
     session: Arc<MemorySession>,
     api_id: i32,
@@ -95,12 +110,48 @@ struct Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
+        if let Some(task) = self.listener.take() {
+            task.abort();
+        }
         if let Some(r) = self.runner.take() {
             r.abort()
         }
     }
 }
 impl Worker {
+    fn listen(&mut self, events: mpsc::Sender<Event>, ctx: egui::Context) {
+        let (Some(client), Some(rx)) = (self.client.clone(), self.updates.take()) else {
+            return;
+        };
+        self.listener = Some(tokio::spawn(async move {
+            if let Ok(mut stream) = client.stream_updates(rx, Default::default()).await {
+                while let Ok(update) = stream.next().await {
+                    let event = match update {
+                        Update::NewMessage(m) | Update::MessageEdited(m) => {
+                            let Some(id) = m.peer_id().bot_api_dialog_id() else {
+                                continue;
+                            };
+                            Event::Live(id, bubble(&m))
+                        }
+                        Update::MessageDeleted(d) => {
+                            Event::Removed(d.channel_id(), d.into_messages())
+                        }
+                        _ => continue,
+                    };
+                    if events.send(event).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+            }
+            let _ = events.send(Event::StreamFailed);
+            ctx.request_repaint();
+        }));
+    }
+    async fn ready(&self) -> Result<Event> {
+        let me = self.client()?.get_me().await?;
+        Ok(Event::Ready(me.id().bare_id().context("Нет ID аккаунта")?))
+    }
     fn connect(&mut self, id: i32, session: MemorySession) -> Client {
         *self = Self::default();
         self.api_id = id;
@@ -115,6 +166,7 @@ impl Worker {
             },
         );
         let client = Client::new(pool.handle);
+        self.updates = Some(pool.updates);
         self.runner = Some(tokio::spawn(async move {
             let _ = pool.runner.run().await;
         }));
@@ -137,10 +189,10 @@ impl Worker {
             let _ = self.client()?.sign_out().await;
             bail!("Не удалось сохранить сеанс Windows. Начните вход заново. {e}");
         }
-        Ok(Event::Ready)
+        self.ready().await
     }
 
-    async fn handle(&mut self, r: Request) -> Result<Event> {
+    async fn handle(&mut self, r: Request, ghost: &AtomicBool) -> Result<Event> {
         match r {
             Request::Restore => {
                 let Some((id, s)) = storage::load()? else {
@@ -148,8 +200,7 @@ impl Worker {
                 };
                 let client = self.connect(id, s);
                 if client.is_authorized().await? {
-                    client.get_me().await?;
-                    return Ok(Event::Ready);
+                    return self.ready().await;
                 }
                 storage::clear()?;
                 Ok(Event::Login)
@@ -248,10 +299,12 @@ impl Worker {
                     rows.push(bubble(&m))
                 }
                 rows.reverse();
-                if read && before == 0 && !rows.is_empty() {
+                let receipt =
+                    read && before == 0 && !rows.is_empty() && !ghost.load(Ordering::Acquire);
+                if receipt {
                     client.mark_as_read(peer).await?;
                 }
-                Ok(Event::History(id, before, rows))
+                Ok(Event::History(id, before, rows, receipt))
             }
             Request::Send(id, draft, silent) => {
                 ensure!(draft.valid(), "Проверьте длину сообщения");
@@ -328,6 +381,9 @@ fn bubble(m: &Message) -> Bubble {
         .into()
     };
     Bubble {
+        retainable: matches!(&m.raw,tl::enums::Message::Message(raw)
+            if !raw.noforwards && raw.ttl_period.is_none() && raw.media.is_none() && !raw.message.is_empty()),
+        deleted: false,
         id: m.id(),
         sender: m.sender().and_then(Peer::name).unwrap_or_default().into(),
         own: m.outgoing(),

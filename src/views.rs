@@ -212,6 +212,7 @@ impl Glasem {
         let mut open = true;
         let mut save = false;
         Window::new("Настройки Glasem")
+            .vscroll(true)
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -251,6 +252,21 @@ impl Glasem {
                     .color(DIM)
                     .size(13.),
                 );
+                ui.strong("История сообщений");
+                let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,"Сохранять удалённый текст").changed();
+                changed |= ui.checkbox(&mut self.prefs.keep_edits,"Хранить предыдущие версии текста").changed();
+                ui.small("До 1000 сообщений на этом ПК. Отключение очищает соответствующую историю. Для просмотра правок нажмите правой кнопкой на сообщение.");
+                if changed {
+                    self.account.archive.apply(&self.prefs);
+                    for (&chat,rows) in &mut self.account.messages {
+                        if !self.prefs.keep_deleted {rows.retain(|m|!m.deleted);}
+                        for row in rows.iter().filter(|m|!m.deleted) {
+                            self.account.archive.observe(chat,row,&self.prefs);
+                        }
+                    }
+                    if let Err(e)=self.account.archive.flush(){self.error=e.to_string();}
+                    save=true;
+                }
                 ui.label("Отправлять без звука");
                 ui.horizontal(|ui| {
                     for (mode, title) in [
@@ -287,7 +303,7 @@ impl Glasem {
                     .changed();
                 ui.separator();
                 ui.label(
-                    RichText::new("Glasem 0.1.0   /   Windows   ·   Rust")
+                    RichText::new(concat!("Glasem ",env!("CARGO_PKG_VERSION")," · Rust"))
                         .color(DIM)
                         .size(13.),
                 );
