@@ -31,6 +31,9 @@ impl Glasem {
                 Sense::click_and_drag(),
             );
             let c = r.left_center();
+            // Layered windows pass zero-alpha pixels through to other apps.
+            // Keep the title drag target hittable without tinting the panel gaps.
+            ui.painter().rect_filled(r, 0, Color32::from_black_alpha(1));
             if !matches!(self.account.stage, Stage::Chats | Stage::Demo) {
                 gem(ui.painter(), c + vec2(19., 0.), 15.);
                 label(

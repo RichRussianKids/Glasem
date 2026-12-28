@@ -8,6 +8,7 @@ mod gallery;
 mod layout;
 mod model;
 mod network;
+mod present;
 mod profile;
 mod storage;
 mod thread;
@@ -717,6 +718,7 @@ impl eframe::App for Glasem {
             self.prefs.curve as f32,
             ctx.pixels_per_point(),
         );
+        present::schedule(ctx, frame, rect);
         if split {
             return;
         }
