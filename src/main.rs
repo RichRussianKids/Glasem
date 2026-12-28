@@ -1,10 +1,12 @@
 #![windows_subsystem = "windows"]
 mod archive;
 mod art;
+mod backdrop;
 mod folders;
 mod layout;
 mod model;
 mod network;
+mod profile;
 mod storage;
 mod thread;
 mod updater;
@@ -80,6 +82,7 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    profile: Option<profile::Card>,
     manual_unread: Option<i64>,
     dismissed: std::collections::HashSet<(i64, i32)>,
     folders: Vec<(usize, String)>,
@@ -107,7 +110,7 @@ struct Glasem {
     glass: wallpaper::Glass,
     updater: updater::Updater,
     compact: bool,
-    system_blur: bool,
+    system_blur: backdrop::Effect,
     tab: usize,
     link: Link,
     account: Account,
@@ -126,7 +129,10 @@ impl Glasem {
         setup(&cc.egui_ctx);
         let acrylic = false;
         #[cfg(feature = "preview")]
-        let prefs = Settings::default();
+        let prefs = Settings {
+            wallpaper: true,
+            ..Default::default()
+        };
         #[cfg(not(feature = "preview"))]
         let prefs: Settings = storage::path("preferences.json")
             .ok()
@@ -137,7 +143,7 @@ impl Glasem {
             glass: Default::default(),
             updater: Default::default(),
             compact: false,
-            system_blur: false,
+            system_blur: Default::default(),
             tab: 0,
             link: start(cc.egui_ctx.clone(), prefs.ghost),
             account: Account::default(),
@@ -215,6 +221,7 @@ impl Glasem {
             return;
         }
         self.account.selected = Some(id);
+        self.account.profile = None;
         self.account.manual_unread = None;
         self.error.clear();
         self.account.find = None;
@@ -249,10 +256,22 @@ impl Glasem {
                     | Event::StreamFailed
                     | Event::Avatar(..)
                     | Event::Status(_)
+                    | Event::Presence(..)
+                    | Event::Profile(..)
             ) {
                 self.pending = None;
             }
             match event {
+                Event::Presence(id, status) => {
+                    if let Some(chat) = self.account.chats.iter_mut().find(|c| c.id == id) {
+                        chat.presence = status;
+                    }
+                }
+                Event::Profile(id, info) => {
+                    if let Some(card) = self.account.profile.as_mut().filter(|c| c.chat.id == id) {
+                        card.details = Some(info);
+                    }
+                }
                 Event::Status(ok) => {
                     if !ok {
                         self.error = "Telegram не подтвердил смену статуса.".into()
@@ -556,16 +575,7 @@ impl eframe::App for Glasem {
         }
         self.updater.tick(ctx, self.prefs.auto);
         let native = !self.prefs.wallpaper && self.prefs.frost;
-        if native != self.system_blur {
-            self.system_blur = native;
-            if native {
-                self.acrylic =
-                    window_vibrancy::apply_acrylic(&*frame, Some((19, 26, 38, 64))).is_ok();
-            } else {
-                let _ = window_vibrancy::clear_acrylic(&*frame);
-                self.acrylic = false;
-            }
-        }
+        self.acrylic = self.system_blur.sync(frame, native);
         if ctx.input(|i| i.modifiers.alt && i.pointer.primary_pressed()) {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
@@ -580,23 +590,18 @@ impl eframe::App for Glasem {
         }
         let rect = ctx.content_rect();
         let p = ctx.layer_painter(LayerId::background());
-        self.glass.background(ctx, &self.prefs, self.acrylic);
-        // Cover the native DWM caption glyphs behind our custom controls.
+        let split = matches!(self.account.stage, Stage::Demo | Stage::Chats);
+        self.glass.background(ctx, &self.prefs, self.acrylic, split);
+        let controls = Rect::from_min_size(rect.right_top() - vec2(235., 0.), vec2(235., 38.));
         p.rect_filled(
-            Rect::from_min_max(
-                pos2(rect.right() - 145., rect.top()),
-                rect.right_top() + vec2(0., 45.),
-            ),
-            CornerRadius {
-                nw: 0,
-                ne: 12,
-                sw: 14,
-                se: 0,
-            },
-            Color32::from_rgb(35, 37, 46),
+            controls,
+            12,
+            tint(12, 21, 34, if split { 194 } else { 236 }),
         );
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            if self.settings {
+            if self.account.profile.is_some() {
+                self.account.profile = None;
+            } else if self.settings {
                 self.settings = false;
                 self.confirm_exit = false;
             } else {
@@ -605,7 +610,7 @@ impl eframe::App for Glasem {
         }
         TopBottomPanel::top("title")
             .show_separator_line(false)
-            .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 6)))
+            .frame(Frame::NONE.inner_margin(Margin::symmetric(8, 2)))
             .show(ctx, |ui| self.title(ui));
         if !self.error.is_empty() {
             TopBottomPanel::bottom("error")
@@ -621,6 +626,7 @@ impl eframe::App for Glasem {
         }
         if matches!(self.account.stage, Stage::Demo | Stage::Chats) {
             self.workspace(ctx);
+            self.profile_view(ctx);
         } else {
             CentralPanel::default()
                 .frame(Frame::NONE)
@@ -628,6 +634,9 @@ impl eframe::App for Glasem {
         }
         if self.settings {
             self.preferences(ctx);
+        }
+        if split {
+            return;
         }
         let overlay = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("edge")));
         overlay.rect_stroke(
@@ -664,13 +673,19 @@ fn pagination_and_refresh() {
 impl Glasem {
     fn preview(&mut self, ctx: &Context) {
         let n = self.ticks / 12;
-        if n >= 11 {
+        if n >= 12 {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
         self.prefs.layout = LayoutMode::ALL[n.min(5)].0;
         self.settings = (6..9).contains(&n);
-        if n >= 9 {
+        if n == 11 {
+            self.account.qr = None;
+            self.account.stage = Stage::Demo;
+            if self.account.profile.is_none() {
+                self.open_profile(&self.account.chats[0].clone());
+            }
+        } else if n >= 9 {
             self.account.stage = Stage::Login;
         }
         if n == 10 && self.account.qr.is_none() {

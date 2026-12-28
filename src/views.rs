@@ -31,19 +31,21 @@ impl Glasem {
                 Sense::click_and_drag(),
             );
             let c = r.left_center();
-            gem(ui.painter(), c + vec2(19., 0.), 15.);
-            label(
-                ui.painter(),
-                c + vec2(46., -1.),
-                Align2::LEFT_CENTER,
-                "Glasem",
-                21.,
-                true,
-                INK,
-            );
+            if !matches!(self.account.stage, Stage::Chats | Stage::Demo) {
+                gem(ui.painter(), c + vec2(19., 0.), 15.);
+                label(
+                    ui.painter(),
+                    c + vec2(46., -1.),
+                    Align2::LEFT_CENTER,
+                    "Glasem",
+                    21.,
+                    true,
+                    INK,
+                );
+            }
             if self.account.stage == Stage::Demo {
-                let b = Rect::from_center_size(c + vec2(171., 0.), vec2(72., 23.));
-                ui.painter().rect_filled(b, 10, white(23));
+                let b = Rect::from_center_size(c + vec2(39., 0.), vec2(72., 23.));
+                ui.painter().rect_filled(b, 10, tint(12, 21, 34, 190));
                 label(
                     ui.painter(),
                     b.center(),
@@ -274,13 +276,13 @@ impl Glasem {
                     save|=ui.add(Slider::new(&mut self.prefs.avatar_radius,0..=22).text("Углы аватаров")).changed();
                     save|=ui.checkbox(&mut self.prefs.frost,"Размытие").changed();
                     ui.horizontal(|ui|{
-                        save|=ui.selectable_value(&mut self.prefs.wallpaper,true,"Обои Windows").changed();
-                        save|=ui.selectable_value(&mut self.prefs.wallpaper,false,"Acrylic").changed();
+                        save|=ui.selectable_value(&mut self.prefs.wallpaper,false,"Живой фон").changed();
+                        save|=ui.selectable_value(&mut self.prefs.wallpaper,true,"Статичные обои").changed();
                     });
-                    if !self.prefs.wallpaper&&self.prefs.frost&&!self.acrylic{ui.small("Acrylic недоступен. Используются обои Windows.");}
-                    if self.prefs.wallpaper||!self.acrylic{
+                    if !self.prefs.wallpaper&&self.prefs.frost&&!self.acrylic{ui.small("Windows не включила размытие. Проверьте эффекты прозрачности.");}
+                    if self.prefs.wallpaper{
                         save|=ui.add_enabled(self.prefs.frost,Slider::new(&mut self.prefs.blur,1..=48).suffix(" px").text("Сила размытия")).changed();
-                    }else{ui.small("Силу Acrylic задаёт Windows.");}
+                    }else{ui.small("Показывать окна за Glasem в реальном времени. Радиус размытия задаёт Windows.");}
                     ui.horizontal(|ui|{
                         save|=ui.color_edit_button_srgb(&mut self.prefs.color).changed();
                         save|=ui.add(Slider::new(&mut self.prefs.tint,0..=80).suffix("%").text("Tint")).changed();
@@ -436,46 +438,48 @@ impl Glasem {
             self.embedded_folders(ui);
         }
         if !self.compact {
-            ui.horizontal(|ui| {
-                ui.add_space(4.);
-                ui.label(RichText::new("Чаты").font(font(26., true)));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if self.account.stage == Stage::Demo {
-                        if ui
-                            .add(Button::new(RichText::new("Ко входу").color(MINT)).frame(false))
-                            .clicked()
-                        {
-                            self.account = Account::default();
-                            self.request(Request::Restore);
-                        }
-                    } else if icon(ui, "refresh", "Обновить", false) {
-                        self.refresh();
-                    }
-                });
-            });
-            ui.add_space(6.);
+            ui.add_space(5.);
             Frame::NONE
-                .corner_radius(13)
-                .fill(tint(10, 11, 15, 84))
+                .corner_radius(8)
+                .fill(tint(4, 10, 19, 183))
                 .inner_margin(Margin::symmetric(5, 2))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.;
                         if icon(ui, "search", "Поиск диалогов", false) {
                             ui.memory_mut(|m| m.request_focus(Id::new("query")));
                         }
                         ui.add(
                             TextEdit::singleline(&mut self.account.query)
                                 .id(Id::new("query"))
-                                .hint_text("Поиск по чатам")
+                                .hint_text("Поиск")
                                 .frame(false)
-                                .desired_width(f32::INFINITY),
+                                .desired_width((ui.available_width() - 63.).max(40.)),
                         );
+                        if self.account.stage == Stage::Demo {
+                            if ui.small_button("Вход").clicked() {
+                                self.account = Account::default();
+                                self.request(Request::Restore);
+                            }
+                        } else if let Some(me) =
+                            self.account.chats.iter().find(|c| c.own_dialog).cloned()
+                        {
+                            let (r, button) =
+                                ui.allocate_exact_size(Vec2::splat(32.), Sense::click());
+                            self.portrait(ui, r.center(), 14., &me);
+                            if button.on_hover_text("Профиль").clicked() {
+                                self.open_profile(&me);
+                            }
+                        } else if icon(ui, "refresh", "Обновить", false) {
+                            self.refresh();
+                        }
                     });
                 });
         }
-        ui.add_space(6.);
+        ui.add_space(10.);
         let q = self.account.query.trim().to_lowercase();
         let mut clicked = None;
+        let mut profile = None;
         ScrollArea::vertical()
             .id_salt("dialogs")
             .auto_shrink(false)
@@ -491,7 +495,7 @@ impl Glasem {
                     shown += 1;
                     let active = Some(chat.id) == self.account.selected;
                     let (r, response) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), if self.compact { 61. } else { 71. }),
+                        vec2(ui.available_width(), if self.compact { 60. } else { 57. }),
                         Sense::click(),
                     );
                     if !ui.is_rect_visible(r) {
@@ -503,20 +507,18 @@ impl Glasem {
                             r,
                             15,
                             if active {
-                                tint(124, 229, 206, 40)
+                                tint(5, 14, 29, 86)
                             } else {
                                 white(16)
                             },
                         );
-                        if active {
-                            p.rect_stroke(
-                                r,
-                                15,
-                                Stroke::new(1.0_f32, tint(159, 248, 229, 68)),
-                                StrokeKind::Inside,
-                            );
-                        }
                     }
+                    response.context_menu(|ui| {
+                        if ui.button("Профиль").clicked() {
+                            profile = Some(chat.clone());
+                            ui.close();
+                        }
+                    });
                     if self.compact {
                         self.portrait(ui, r.center(), 22., chat);
                         if !self.prefs.hide_unread && chat.unread > 0 {
@@ -527,18 +529,22 @@ impl Glasem {
                         }
                         continue;
                     }
-                    self.portrait(ui, r.left_center() + vec2(33., 0.), 22., chat);
+                    let center = r.left_center() + vec2(27., 0.);
+                    self.portrait(ui, center, 22., chat);
+                    if chat.online() {
+                        p.circle_filled(center + vec2(15., 15.), 6., DEEP);
+                        p.circle_filled(center + vec2(15., 15.), 4.5, MINT);
+                    }
+                    if response.clicked()
+                        && response
+                            .interact_pointer_pos()
+                            .is_some_and(|point| point.distance(center) <= 22.)
+                    {
+                        profile = Some(chat.clone());
+                    }
                     let text =
                         p.with_clip_rect(r.shrink2(vec2(0., 5.)).with_max_x(r.right() - 54.));
-                    label(
-                        &text,
-                        r.min + vec2(67., 22.),
-                        Align2::LEFT_CENTER,
-                        &chat.name,
-                        15.5,
-                        true,
-                        INK,
-                    );
+                    clipped_line(&text, r.min + vec2(56., 17.), &chat.name, 15.5, true, INK);
                     let short = snippet(&self.prefs.display(&chat.preview), 64);
                     let preview = if self.prefs.streamer
                         || filtered(
@@ -559,18 +565,10 @@ impl Glasem {
                                 12.
                             },
                     ));
-                    label(
-                        &sub,
-                        r.min + vec2(67., 46.),
-                        Align2::LEFT_CENTER,
-                        preview,
-                        13.5,
-                        false,
-                        DIM,
-                    );
+                    clipped_line(&sub, r.min + vec2(56., 39.), preview, 13.5, false, DIM);
                     label(
                         p,
-                        r.right_top() + vec2(-12., 22.),
+                        r.right_top() + vec2(-6., 17.),
                         Align2::RIGHT_CENTER,
                         &chat.time,
                         11.5,
@@ -579,10 +577,10 @@ impl Glasem {
                     );
                     if !self.prefs.hide_unread && chat.unread > 0 {
                         let b = Rect::from_center_size(
-                            r.right_bottom() - vec2(24., 24.),
+                            r.right_bottom() - vec2(20., 17.),
                             vec2(if chat.unread > 99 { 31. } else { 22. }, 21.),
                         );
-                        p.rect_filled(b, 11, MINT);
+                        p.rect_filled(b, 11, white(189));
                         label(
                             p,
                             b.center(),
@@ -597,7 +595,9 @@ impl Glasem {
                             DEEP,
                         );
                     }
-                    if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    if response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+                        && profile.is_none()
+                    {
                         clicked = Some(chat.id);
                     }
                 }
@@ -605,20 +605,25 @@ impl Glasem {
                     ui.label("Чаты не найдены");
                 }
                 if self.account.more
-                    && action(
-                        ui,
-                        if self.compact {
-                            "Ещё"
-                        } else {
-                            "Загрузить ещё"
-                        },
-                        self.pending.is_none(),
-                    )
+                    && ui
+                        .add_enabled(
+                            self.pending.is_none(),
+                            Button::new(if self.compact {
+                                "Ещё"
+                            } else {
+                                "Загрузить ещё"
+                            })
+                            .frame(false),
+                        )
+                        .clicked()
                 {
                     self.account.limit += 100;
                     self.refresh();
                 }
             });
+        if let Some(chat) = profile {
+            self.open_profile(&chat);
+        }
         if let Some(id) = clicked {
             self.select(id);
         }

@@ -19,10 +19,16 @@ impl Glasem {
         }
     }
     fn menu(&mut self, ui: &mut Ui) {
-        ui.menu_button(RichText::new("☰").size(21.), |ui| {
+        ui.visuals_mut().button_frame = false;
+        ui.menu_button(RichText::new("☰").size(19.), |ui| {
             ui.set_min_width(202.);
             ui.strong("Glasem");
             ui.separator();
+            if self.account.stage == Stage::Chats && ui.button("Обновить чаты").clicked()
+            {
+                self.refresh();
+                ui.close();
+            }
             if ui.button("Оформление").clicked() {
                 self.settings = true;
                 self.tab = 0;
@@ -75,14 +81,14 @@ impl Glasem {
             .chain(builtins[1..].iter().copied());
         for (i, title) in choices {
             let active = self.account.filter == i;
-            let col = if active { MINT } else { DIM };
+            let col = if active { INK } else { DIM };
             let size = if across {
                 vec2(
                     (title.chars().count() as f32 * 7. + 44.).clamp(74., 156.),
                     34.,
                 )
             } else {
-                vec2(ui.available_width(), 60.)
+                vec2(ui.available_width(), 57.)
             };
             let (r, response) = ui.allocate_exact_size(size, Sense::click());
             if ui.is_rect_visible(r) {
@@ -136,12 +142,8 @@ impl Glasem {
         }
     }
     fn tile(&self, ui: &Ui, pad: f32) {
-        self.glass.panel(
-            ui.painter(),
-            ui.max_rect().expand(pad),
-            &self.prefs,
-            self.acrylic,
-        );
+        self.glass
+            .panel(ui.painter(), ui.max_rect().expand(pad), &self.prefs);
     }
     fn rail(&mut self, ctx: &Context, right: bool) {
         let panel = if right {
@@ -151,12 +153,13 @@ impl Glasem {
         };
         panel
             .resizable(false)
-            .exact_width(92.)
+            .exact_width(79.)
             .show_separator_line(false)
-            .frame(Frame::NONE.inner_margin(12))
+            .frame(Frame::NONE.inner_margin(15))
             .show(ctx, |ui| {
                 self.tile(ui, 6.);
                 ui.vertical_centered(|ui| self.menu(ui));
+                ui.spacing_mut().item_spacing.y = 2.;
                 ui.add_space(6.);
                 ScrollArea::vertical()
                     .id_salt("folder-scroll")
@@ -194,13 +197,13 @@ impl Glasem {
         let width = if self.compact {
             88.
         } else {
-            (ctx.content_rect().width() * 0.247).clamp(302., 396.)
+            (ctx.content_rect().width() * 0.213).clamp(231., 338.)
         };
         panel
             .resizable(false)
             .exact_width(width)
             .show_separator_line(false)
-            .frame(Frame::NONE.inner_margin(14))
+            .frame(Frame::NONE.inner_margin(16))
             .show(ctx, |ui| {
                 self.tile(ui, 8.);
                 self.sidebar(ui);
@@ -228,13 +231,9 @@ impl Glasem {
                 self.list(ctx, false);
             }
         }
-        let r = ctx.available_rect().shrink(6.);
-        self.glass.panel(
-            &ctx.layer_painter(LayerId::background()),
-            r,
-            &self.prefs,
-            self.acrylic,
-        );
+        let r = ctx.available_rect().shrink(8.);
+        self.glass
+            .panel(&ctx.layer_painter(LayerId::background()), r, &self.prefs);
         self.thread(ctx);
     }
     pub fn embedded_folders(&mut self, ui: &mut Ui) {

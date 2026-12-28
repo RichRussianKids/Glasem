@@ -261,3 +261,10 @@ pub fn landscape(ui: &mut Ui, width: f32) {
         );
     }
 }
+
+pub fn clipped_line(p: &Painter, pos: Pos2, text: &str, size: f32, bold: bool, color: Color32) {
+    let mut job = text::LayoutJob::simple_singleline(text.to_owned(), font(size, bold), color);
+    job.wrap = text::TextWrapping::truncate_at_width((p.clip_rect().right() - pos.x).max(1.));
+    let g = p.layout_job(job);
+    p.galley(pos - vec2(0., g.size().y * 0.5), g, color);
+}

@@ -51,6 +51,7 @@ pub struct Settings {
     pub curve: u8,
     pub blur: u8,
     pub frost: bool,
+    #[serde(rename = "static_wallpaper")]
     pub wallpaper: bool,
     pub color: [u8; 3],
     pub tint: u8,
@@ -82,12 +83,12 @@ impl Default for Settings {
         Self {
             layout: LayoutMode::Glasem,
             zoom: 90,
-            curve: 22,
-            blur: 24,
+            curve: 16,
+            blur: 14,
             frost: true,
-            wallpaper: true,
+            wallpaper: false,
             color: [36, 72, 105],
-            tint: 12,
+            tint: 4,
             auto: false,
             show_id: false,
             seconds: false,
@@ -103,14 +104,14 @@ impl Default for Settings {
             mark_after_send: false,
             hide_unread: false,
             no_webpage: false,
-            message_radius: 16,
+            message_radius: 10,
             avatar_radius: 22,
-            opacity: 42,
+            opacity: 40,
             ghost: false,
             keep_deleted: false,
             keep_edits: false,
             silent: Silent::default(),
-            size: 16.,
+            size: 15.,
             streamer: false,
             pattern: String::new(),
             reversed: false,
@@ -120,6 +121,9 @@ impl Default for Settings {
 
 #[derive(Clone, Default)]
 pub struct Chat {
+    pub username: String,
+    pub presence: crate::profile::Presence,
+    pub verified: bool,
     pub own_dialog: bool,
     pub bot: bool,
     pub folders: Vec<usize>,
@@ -248,6 +252,12 @@ pub fn demo() -> (Vec<Chat>, Vec<Bubble>) {
             group: i == 1 || i == 4,
             channel: i == 7,
             own_dialog: i == 3,
+            username: format!("demo_{}", i + 1),
+            presence: if i == 0 {
+                crate::profile::Presence::Online(i32::MAX)
+            } else {
+                crate::profile::Presence::Recently
+            },
             ..Default::default()
         })
         .collect();
@@ -309,7 +319,10 @@ fn theme_settings_round_trip() {
             (layout, 48, 70, 80, 0, true)
         );
     }
-    let old: Settings = serde_json::from_str(r#"{"ghost":true}"#).unwrap();
+    let old: Settings = serde_json::from_str(r#"{"ghost":true,"wallpaper":true}"#).unwrap();
+    assert!(!old.wallpaper && old.frost);
+    let selected: Settings = serde_json::from_str(r#"{"static_wallpaper":true}"#).unwrap();
+    assert!(selected.wallpaper);
     assert!(old.ghost && !old.auto && !old.keep_deleted);
 }
 #[test]

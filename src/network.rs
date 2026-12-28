@@ -40,6 +40,7 @@ use std::{
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub enum Request {
+    Profile(i64),
     Mark(i64, bool),
     Offline,
     Restore,
@@ -56,6 +57,8 @@ pub enum Request {
     Photo(i64, i32),
 }
 pub enum Event {
+    Profile(i64, Option<crate::profile::Details>),
+    Presence(i64, crate::profile::Presence),
     Marked(i64, bool),
     Status(bool),
     Qr(qrcode::QrCode, i32),
@@ -94,6 +97,29 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
         rt.block_on(async move {
             let mut worker = Worker::default();
             while let Some(request) = requests.recv().await {
+                if let Request::Profile(id) = request {
+                    if let Some(task) = worker.profile_task.take() {
+                        task.abort();
+                    }
+                    let target = (worker.client(), worker.peer(id));
+                    let events = events.clone();
+                    let ctx = ctx.clone();
+                    worker.profile_task = Some(tokio::spawn(async move {
+                        let details = match target {
+                            (Ok(client), Ok(peer)) => tokio::time::timeout(
+                                Duration::from_secs(8),
+                                crate::profile::load(client, peer),
+                            )
+                            .await
+                            .ok()
+                            .and_then(Result::ok),
+                            _ => None,
+                        };
+                        let _ = events.send(Event::Profile(id, details));
+                        ctx.request_repaint();
+                    }));
+                    continue;
+                }
                 if matches!(request, Request::Offline) {
                     if let Some(client) = worker.client.clone()
                         && gate.load(Ordering::Acquire)
@@ -150,6 +176,7 @@ struct Worker {
     filters: Vec<tl::enums::DialogFilter>,
     filter_time: Option<std::time::Instant>,
     avatar_tx: Option<UnboundedSender<(i64, Peer)>>,
+    profile_task: Option<tokio::task::JoinHandle<()>>,
     avatar_task: Option<tokio::task::JoinHandle<()>>,
     avatars: std::collections::HashSet<i64>,
     qr: Option<i32>,
@@ -165,6 +192,9 @@ struct Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
+        if let Some(task) = self.profile_task.take() {
+            task.abort();
+        }
         if let Some(task) = self.avatar_task.take() {
             task.abort();
         }
@@ -247,6 +277,12 @@ impl Worker {
             if let Ok(mut stream) = client.stream_updates(rx, Default::default()).await {
                 while let Ok(update) = stream.next().await {
                     let event = match update {
+                        Update::Raw(r) => match r.raw {
+                            tl::enums::Update::UserStatus(s) => {
+                                Event::Presence(s.user_id, crate::profile::presence(&s.status))
+                            }
+                            _ => continue,
+                        },
                         Update::NewMessage(m) | Update::MessageEdited(m) => {
                             let Some(id) = m.peer_id().bot_api_dialog_id() else {
                                 continue;
@@ -324,7 +360,7 @@ impl Worker {
 
     async fn handle(&mut self, r: Request, ghost: &AtomicBool) -> Result<Event> {
         match r {
-            Request::Offline => unreachable!(),
+            Request::Offline | Request::Profile(_) => unreachable!(),
             Request::Mark(id, read) => {
                 let client = self.client()?;
                 let peer = self.peer(id)?;
@@ -471,6 +507,12 @@ impl Worker {
                     };
                     let last = d.last_message.as_ref().map(bubble).unwrap_or_default();
                     chats.push(Chat {
+                        username: d.peer().username().unwrap_or_default().into(),
+                        verified: matches!(d.peer(),Peer::User(u) if u.verified()),
+                        presence: match d.peer() {
+                            Peer::User(u) => crate::profile::presence(u.status()),
+                            _ => Default::default(),
+                        },
                         own_dialog: matches!(d.peer(),Peer::User(u) if u.is_self()),
                         bot: matches!(d.peer(),Peer::User(u) if u.is_bot()),
                         archived,

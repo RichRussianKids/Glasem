@@ -1,6 +1,6 @@
 [package]
 name = "glasem"
-version = "0.6.0-beta.2"
+version = "0.6.0-beta.3"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/RichRussianKids/Glasem"
@@ -17,7 +17,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
 window-vibrancy = "0.9"
-windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography","Win32_Foundation","Win32_UI_WindowsAndMessaging"] }
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography","Win32_Foundation","Win32_UI_WindowsAndMessaging","Win32_System_LibraryLoader"] }
 image = { version = "0.25", default-features = false, features = ["jpeg","png"] }
 rfd = { version = "0.15.4", default-features = false }
 qrcode = { version = "0.14", default-features = false }

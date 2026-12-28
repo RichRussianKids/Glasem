@@ -3,7 +3,7 @@ use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 fn desktop() -> Option<RgbImage> {
-    if cfg!(feature = "preview") {
+    if cfg!(feature = "preview") && std::env::var_os("GLASEM_PREVIEW_WALLPAPER").is_none() {
         return None;
     }
     let mut path = [0u16; 1024];
@@ -58,10 +58,10 @@ fn texture(ctx: &Context, img: &RgbImage) -> TextureHandle {
     )
 }
 impl Glass {
-    pub fn background(&mut self, ctx: &Context, s: &Settings, acrylic: bool) {
+    pub fn background(&mut self, ctx: &Context, s: &Settings, acrylic: bool, split: bool) {
         let screen = ctx.content_rect();
         let p = ctx.layer_painter(LayerId::background());
-        let use_paper = s.wallpaper || !acrylic;
+        let use_paper = s.wallpaper;
         if use_paper && self.load.is_none() && self.original.is_none() {
             let (tx, rx) = std::sync::mpsc::channel();
             self.load = Some(rx);
@@ -87,7 +87,7 @@ impl Glass {
             self.original = Some(texture(ctx, &img));
             let w = img.width();
             let h = img.height();
-            let scale = 540. / w.max(h) as f32;
+            let scale = 780. / w.max(h) as f32;
             self.source = Some(imageops::thumbnail(
                 &img,
                 (w as f32 * scale).max(1.) as u32,
@@ -96,7 +96,9 @@ impl Glass {
             self.load = None;
         }
         if use_paper && let Some(orig) = &self.original {
-            draw(&p, screen, orig, 0);
+            if !split || cfg!(feature = "preview") {
+                draw(&p, screen, orig, 0);
+            }
             if s.frost
                 && s.blur > 0
                 && self.filtered.as_ref().is_none_or(|(r, _)| *r != s.blur)
@@ -104,27 +106,34 @@ impl Glass {
             {
                 self.filtered = Some((
                     s.blur,
-                    texture(ctx, &imageops::fast_blur(source, s.blur as f32 * 0.34)),
+                    texture(ctx, &imageops::fast_blur(source, s.blur as f32 * 0.29)),
                 ));
             }
-            p.rect_filled(screen, 0, tint(5, 12, 24, 46));
-        } else {
-            p.rect_filled(screen, 0, tint(8, 15, 28, if acrylic { 50 } else { 255 }));
+            if !split {
+                p.rect_filled(screen, 0, tint(5, 12, 24, 46));
+            }
+        } else if !split {
+            p.rect_filled(screen, 0, tint(8, 15, 28, if acrylic { 112 } else { 206 }));
         }
     }
-    pub fn panel(&self, p: &Painter, r: Rect, s: &Settings, acrylic: bool) {
+    pub fn panel(&self, p: &Painter, r: Rect, s: &Settings) {
         let radius = s.curve.min(40);
-        if (s.wallpaper || !acrylic)
-            && s.frost
-            && s.blur > 0
-            && let Some((_, img)) = &self.filtered
-        {
-            draw(p, r, img, radius);
+        if s.wallpaper {
+            let img = if s.frost && s.blur > 0 {
+                self.filtered.as_ref().map(|(_, tex)| tex)
+            } else {
+                self.original.as_ref()
+            };
+            if let Some(img) = img {
+                draw(p, r, img, radius);
+            } else {
+                p.rect_filled(r, radius, tint(24, 38, 53, 205));
+            }
         }
         p.rect_filled(
             r,
             radius,
-            tint(8, 15, 26, (s.opacity.min(100) as f32 * 2.55) as u8),
+            tint(6, 11, 18, (s.opacity.min(100) as f32 * 2.55) as u8),
         );
         let [red, g, b] = s.color;
         p.rect_filled(
@@ -132,20 +141,33 @@ impl Glass {
             radius,
             tint(red, g, b, (s.tint.min(80) as f32 * 2.55) as u8),
         );
-        p.rect_stroke(
-            r,
-            radius,
-            Stroke::new(0.8_f32, Color32::from_white_alpha(26)),
-            StrokeKind::Inside,
-        );
     }
 }
 fn draw(p: &Painter, r: Rect, img: &TextureHandle, radius: u8) {
     let screen = p.ctx().content_rect();
     let size = img.size_vec2();
+    let screen = p.ctx().input(|i| {
+        let v = i.viewport();
+        if let (Some(inner), Some(size)) = (v.inner_rect, v.monitor_size)
+            && size.x > 0.
+            && size.y > 0.
+            && inner.center().x >= 0.
+            && inner.center().y >= 0.
+            && inner.center().x < size.x
+            && inner.center().y < size.y
+        {
+            Rect::from_min_size(screen.min - inner.min.to_vec2(), size)
+        } else {
+            screen
+        }
+    });
     let scale = (screen.width() / size.x).max(screen.height() / size.y);
     let bounds = Rect::from_center_size(screen.center(), size * scale);
-    let uv = |point: Pos2| ((point - bounds.min) / bounds.size()).to_pos2();
+    let uv = |point: Pos2| {
+        ((point - bounds.min) / bounds.size())
+            .clamp(Vec2::ZERO, Vec2::splat(1.))
+            .to_pos2()
+    };
     p.add(
         epaint::RectShape::filled(r, radius, Color32::WHITE)
             .with_texture(img.id(), Rect::from_min_max(uv(r.min), uv(r.max))),

@@ -24,59 +24,80 @@ impl Glasem {
             return;
         };
         let id = chat.id;
-        let inset = ((ctx.available_rect().width() - 870.) / 2.).clamp(26., 120.) as i8;
+        let room = ctx.available_rect().width();
+        let inset = ((room * 0.124).max((room - 840.) * 0.5))
+            .clamp(23., 127.)
+            .min(((room - 330.) * 0.5).max(16.)) as i8;
         let classic = self.prefs.layout == LayoutMode::Telegram;
         TopBottomPanel::top("contact")
             .show_separator_line(false)
-            .frame(Frame::NONE.inner_margin(Margin::symmetric(inset, 23)))
+            .frame(Frame::NONE.inner_margin(Margin {
+                left: inset,
+                right: inset,
+                top: if room > 500. { 50 } else { 26 },
+                bottom: 15,
+            }))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(
-                        vec2((ui.available_width() - 99.).max(95.), 43.),
-                        Sense::hover(),
-                    );
-                    let bg = tint(9, 14, 24, if classic { 212 } else { 116 });
-                    ui.painter()
-                        .rect_filled(r.expand(7.), self.prefs.curve.min(15), bg);
+                    let span = ui.available_width();
+                    let width =
+                        (span - 103.).clamp(90., if classic { span.max(90.) } else { 302. });
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    let empty = (span - width - 103.).max(0.);
+                    if empty > 0. {
+                        let (_, d) = ui.allocate_exact_size(vec2(empty, 50.), Sense::drag());
+                        if d.drag_started() {
+                            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                        }
+                    }
+                    let (r, header) = ui.allocate_exact_size(vec2(width, 54.), Sense::click());
+                    let bg = tint(6, 12, 22, if classic { 217 } else { 168 });
+                    let radius = self.prefs.curve.min(11);
                     ui.painter().rect_filled(
-                        Rect::from_min_size(r.right_top() + vec2(16., -7.), vec2(90., 57.)),
-                        self.prefs.curve.min(15),
+                        r.expand(6.),
+                        radius,
+                        if header.hovered() {
+                            tint(9, 20, 34, 205)
+                        } else {
+                            bg
+                        },
+                    );
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(r.right_top() + vec2(16., -6.), vec2(93., 66.)),
+                        radius,
                         bg,
                     );
-                    let p = ui.painter_at(r);
-                    self.portrait(ui, r.left_center() + vec2(21., 0.), 20., &chat);
+                    let p = ui.painter_at(r.with_max_x(r.right() - 59.));
+                    let center = r.right_center() - vec2(27., 0.);
+                    self.portrait(ui, center, 22., &chat);
                     label(
                         &p,
-                        r.min + vec2(54., 10.),
+                        r.min + vec2(10., 15.),
                         Align2::LEFT_CENTER,
                         &chat.name,
-                        17.,
+                        16.,
                         true,
                         INK,
                     );
-                    let subtitle = if self.prefs.ghost {
-                        "Режим призрака"
-                    } else if chat.group {
-                        "Группа"
-                    } else if chat.channel {
-                        "Канал"
-                    } else {
-                        "Личный чат"
-                    };
+                    let subtitle = chat.subtitle();
                     label(
                         &p,
-                        r.min + vec2(54., 33.),
+                        r.min + vec2(10., 37.),
                         Align2::LEFT_CENTER,
                         if self.prefs.show_id {
                             format!("{subtitle} · {id}")
                         } else {
-                            subtitle.to_owned()
+                            subtitle
                         },
                         13.,
                         false,
-                        if self.prefs.ghost { MINT } else { DIM },
+                        if chat.online() { MINT } else { DIM },
                     );
-                    ui.add_space(12.);
+                    if header.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        self.open_profile(&chat);
+                    }
+                    ui.add_space(24.);
+                    ui.spacing_mut().item_spacing.x = 10.;
                     if icon(
                         ui,
                         "search",
@@ -89,7 +110,12 @@ impl Glasem {
                             Some(String::new())
                         };
                     }
+                    ui.visuals_mut().button_frame = false;
                     ui.menu_button(RichText::new("⋮").size(23.), |ui| {
+                        if ui.button("Профиль").clicked() {
+                            self.open_profile(&chat);
+                            ui.close();
+                        }
                         if ui.button("Копировать ID").clicked() {
                             ctx.copy_text(id.to_string());
                             ui.close();
@@ -169,7 +195,12 @@ impl Glasem {
             TopBottomPanel::bottom("compose")
                 .show_separator_line(false)
                 .resizable(false)
-                .frame(Frame::NONE.inner_margin(Margin::symmetric(inset, 23)))
+                .frame(Frame::NONE.inner_margin(Margin {
+                    left: inset,
+                    right: inset,
+                    top: 12,
+                    bottom: 40,
+                }))
                 .show(ctx, |ui| self.composer(ui, id));
         }
         let query = self.account.find.clone().unwrap_or_default().to_lowercase();
@@ -183,6 +214,7 @@ impl Glasem {
             .frame(Frame::NONE.inner_margin(Margin::symmetric(inset, 6)))
             .show(ctx, |ui| {
                 ScrollArea::vertical()
+                    .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .id_salt(("messages", id, &query))
                     .auto_shrink(false)
                     .stick_to_bottom(true)
@@ -240,7 +272,7 @@ impl Glasem {
                                 );
                                 ui.add_space(6.);
                             }
-                            let width = (ui.available_width() * 0.76).min(540.);
+                            let width = (ui.available_width() * 0.68).min(540.);
                             let layout = if m.own {
                                 Layout::right_to_left(Align::Min)
                             } else {
@@ -252,15 +284,14 @@ impl Glasem {
                                 } else if m.own && classic {
                                     tint(130, 105, 227, 245)
                                 } else if m.own {
-                                    tint(30, 79, 103, 175)
+                                    tint(24, 50, 72, 152)
                                 } else {
-                                    tint(14, 22, 33, 155)
+                                    tint(5, 11, 20, 121)
                                 };
                                 let body = Frame::NONE
                                     .fill(fill)
                                     .corner_radius(self.prefs.message_radius)
-                                    .stroke(Stroke::new(1.0_f32, white(31)))
-                                    .inner_margin(Margin::symmetric(13, 6))
+                                    .inner_margin(Margin::symmetric(10, 5))
                                     .show(ui, |ui| {
                                         ui.with_layout(
                                             Layout::top_down(if m.own {
@@ -270,7 +301,7 @@ impl Glasem {
                                             }),
                                             |ui| {
                                                 ui.set_max_width(width);
-                                                ui.spacing_mut().item_spacing.y = 3.;
+                                                ui.spacing_mut().item_spacing.y = 1.;
                                                 if chat.group && !m.own && !m.sender.is_empty() {
                                                     ui.label(
                                                         RichText::new(
@@ -369,7 +400,7 @@ impl Glasem {
                                                     time,
                                                     11.5,
                                                     false,
-                                                    if m.own { MINT } else { DIM },
+                                                    DIM,
                                                 );
                                             },
                                         );
@@ -517,10 +548,9 @@ impl Glasem {
                 });
             }
             Frame::NONE
-                .corner_radius(18)
-                .stroke(Stroke::new(1.0_f32, white(47)))
-                .fill(tint(23, 26, 32, 133))
-                .inner_margin(Margin::symmetric(9, 8))
+                .corner_radius(self.prefs.curve.min(11))
+                .fill(tint(5, 11, 21, 207))
+                .inner_margin(Margin::symmetric(7, 5))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if self.prefs.show_attach
