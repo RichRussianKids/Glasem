@@ -185,6 +185,41 @@ void BuildAvatarCorners(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	builder.addSkip();
 }
 
+void BuildGlasem(SectionBuilder &builder, AyuSectionBuilder &ayu) {
+	builder.addSubsectionTitle(rpl::single(u"Glasem"_q));
+	ayu.addSettingToggle({
+		.id = u"ayu/glasemGlass"_q,
+		.title = rpl::single(u"Стеклянные панели и обои Windows"_q),
+		.getter = &AyuSettings::glasemGlass,
+		.setter = &AyuSettings::setGlasemGlass,
+	});
+	ayu.addSlider({
+		.id = u"ayu/glasemBlur"_q,
+		.title = rpl::single(u"Размытие"_q),
+		.steps = 49,
+		.current = AyuSettings::getInstance().glasemBlur(),
+		.onFinalChanged = [](int v) { AyuSettings::getInstance().setGlasemBlur(v); },
+		.formatLabel = [](int v) { return QString::number(v) + u" px"_q; },
+	});
+	ayu.addSlider({
+		.id = u"ayu/glasemTint"_q,
+		.title = rpl::single(u"Интенсивность оттенка"_q),
+		.steps = 91,
+		.current = AyuSettings::getInstance().glasemTint(),
+		.onFinalChanged = [](int v) { AyuSettings::getInstance().setGlasemTint(v); },
+		.formatLabel = [](int v) { return QString::number(v) + u"%"_q; },
+	});
+	ayu.addSlider({
+		.id = u"ayu/glasemRadius"_q,
+		.title = rpl::single(u"Скругление панелей"_q),
+		.steps = 41,
+		.current = AyuSettings::getInstance().glasemRadius(),
+		.onFinalChanged = [](int v) { AyuSettings::getInstance().setGlasemRadius(v); },
+		.formatLabel = [](int v) { return QString::number(v) + u" px"_q; },
+	});
+	ayu.addSectionDivider();
+}
+
 void BuildAppearance(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	auto *settings = &AyuSettings::getInstance();
 
@@ -383,6 +418,7 @@ const auto kMeta = BuildHelper({
 	auto ayu = AyuSectionBuilder(builder);
 
 	builder.addSkip();
+	BuildGlasem(builder, ayu);
 	BuildAppIcon(builder, ayu);
 	BuildAvatarCorners(builder, ayu);
 	BuildAppearance(builder, ayu);

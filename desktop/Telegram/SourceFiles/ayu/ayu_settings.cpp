@@ -517,6 +517,9 @@ void AyuSettings::validate() {
 
 	validateRange(_messageBubbleRadius, 0, 16, defaults._messageBubbleRadius);
 	validateRange(_wideMultiplier, 0.5, 4.0, defaults._wideMultiplier);
+	validateRange(_glasemBlur, 0, 48, defaults._glasemBlur);
+	validateRange(_glasemTint, 0, 90, defaults._glasemTint);
+	validateRange(_glasemRadius, 0, 40, defaults._glasemRadius);
 	validateRange(_avatarCorners, 0, AyuUiSettings::kMaxAvatarCorners, defaults._avatarCorners);
 
 	const auto embeddedType = _messageShotSettings._embeddedThemeType.current();
@@ -1048,6 +1051,30 @@ void AyuSettings::setCrashReporting(bool val) {
 	save();
 }
 
+void AyuSettings::setGlasemGlass(bool val) {
+	if (_glasemGlass.current() == val) return;
+	_glasemGlass = val;
+	save();
+}
+
+void AyuSettings::setGlasemBlur(int val) {
+	if (_glasemBlur.current() == val) return;
+	_glasemBlur = val;
+	save();
+}
+
+void AyuSettings::setGlasemTint(int val) {
+	if (_glasemTint.current() == val) return;
+	_glasemTint = val;
+	save();
+}
+
+void AyuSettings::setGlasemRadius(int val) {
+	if (_glasemRadius.current() == val) return;
+	_glasemRadius = val;
+	save();
+}
+
 void AyuSettings::setAvatarCorners(int val) {
 	if (_avatarCorners.current() == val) return;
 	_avatarCorners = val;
@@ -1162,6 +1189,10 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"adaptiveCoverColor", s._adaptiveCoverColor.current()},
 		{"improveLinkPreviews", s._improveLinkPreviews.current()},
 		{"crashReporting", s._crashReporting.current()},
+		{"glasemGlass", s._glasemGlass.current()},
+		{"glasemBlur", s._glasemBlur.current()},
+		{"glasemTint", s._glasemTint.current()},
+		{"glasemRadius", s._glasemRadius.current()},
 		{"avatarCorners", s._avatarCorners.current()},
 		{"singleCornerRadius", s._singleCornerRadius.current()},
 		{"streamerMode", s._streamerMode.current()},
@@ -1266,6 +1297,10 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._adaptiveCoverColor = j.value("adaptiveCoverColor", defaults._adaptiveCoverColor.current());
 	s._improveLinkPreviews = j.value("improveLinkPreviews", defaults._improveLinkPreviews.current());
 	s._crashReporting = j.value("crashReporting", defaults._crashReporting.current());
+	s._glasemGlass = j.value("glasemGlass", defaults._glasemGlass.current());
+	s._glasemBlur = j.value("glasemBlur", defaults._glasemBlur.current());
+	s._glasemTint = j.value("glasemTint", defaults._glasemTint.current());
+	s._glasemRadius = j.value("glasemRadius", defaults._glasemRadius.current());
 	s._avatarCorners = j.value("avatarCorners", defaults._avatarCorners.current());
 	s._singleCornerRadius = j.value("singleCornerRadius", defaults._singleCornerRadius.current());
 	s._streamerMode = j.value("streamerMode", defaults._streamerMode.current());

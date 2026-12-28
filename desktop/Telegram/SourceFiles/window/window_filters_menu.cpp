@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_filters_menu.h"
+#include "glasem/panels.h"
 
 #include "menu/menu_mark_as_read.h"
 #include "mainwindow.h"
@@ -128,6 +129,7 @@ void FiltersMenu::setup() {
 	_menu.setAccessibleName(tr::lng_main_menu(tr::now));
 
 	_outer.setAttribute(Qt::WA_OpaquePaintEvent);
+	Glasem::Decorate(&_outer, _outer.lifetime());
 	_outer.show();
 
 	// Keep the sidebar's Tab chain in visual order: the main menu button
@@ -139,6 +141,10 @@ void FiltersMenu::setup() {
 	_outer.paintRequest(
 	) | rpl::on_next([=](QRect clip) {
 		auto p = QPainter(&_outer);
+		if (Glasem::Enabled()) {
+			Glasem::Paint(p, &_outer, clip);
+			return;
+		}
 		p.setPen(Qt::NoPen);
 		p.setBrush(st::windowFiltersButton.textBg);
 		p.drawRect(clip);

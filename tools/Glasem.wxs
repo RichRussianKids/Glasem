@@ -14,7 +14,9 @@
           <Component Id="Shell" Guid="16a00e17-efb7-4e27-b6be-103cd95f746c">
             <RegistryValue Root="HKCU" Key="Software\Glasem\Install" Name="Location" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
             <File Id="GlasemExe" Source="$(var.Payload)\Glasem.exe" />
-            <File Source="$(var.Payload)\Glasem-Ayu.exe" />
+            <?ifndef Unified ?>
+              <File Source="$(var.Payload)\Glasem-Ayu.exe" />
+            <?endif?>
             <File Source="$(var.Payload)\README.txt" />
             <File Source="$(var.Payload)\LICENSE.txt" />
             <File Source="$(var.Payload)\Glasem.tdesktop-theme" />
@@ -24,10 +26,15 @@
           <Directory Id="Core" Name="core">
             <Component Id="Engine" Guid="8c1de3cf-9293-43c7-8c85-2f47962267fa">
               <RegistryValue Root="HKCU" Key="Software\Glasem\Install" Name="Engine" Type="integer" Value="1" KeyPath="yes" />
-              <File Source="$(var.Payload)\core\AyuGram.exe"/>
-              <File Source="$(var.Payload)\core\Updater.exe"/>
+              <?ifdef Unified ?>
+                <File Source="$(var.Payload)\core\GlasemCore.exe"/>
+              <?else?>
+                <File Source="$(var.Payload)\core\AyuGram.exe"/>
+                <File Source="$(var.Payload)\core\Updater.exe"/>
+              <?endif?>
               <RemoveFolder Id="RemoveCore" On="uninstall"/>
             </Component>
+            <?ifdef D3D ?>
             <Directory Id="Modules" Name="modules"><Directory Id="X64" Name="x64"><Directory Id="D3D" Name="d3d">
               <Component Id="Graphics" Guid="67096370-369f-4094-9cfd-ad46989434a5">
                 <RegistryValue Root="HKCU" Key="Software\Glasem\Install" Name="Graphics" Type="integer" Value="1" KeyPath="yes" />
@@ -37,6 +44,7 @@
                 <RemoveFolder Id="RemoveModules" Directory="Modules" On="uninstall"/>
               </Component>
             </Directory></Directory></Directory>
+            <?endif?>
           </Directory>
         </Directory>
       </Directory>
@@ -46,13 +54,18 @@
         <Component Id="Links" Guid="c7828353-70ca-40cb-bd4b-efc7e83c86c6">
           <RegistryValue Root="HKCU" Key="Software\Glasem\Install" Name="Menu" Type="integer" Value="1" KeyPath="yes" />
           <Shortcut Id="Web" Name="Glasem" WorkingDirectory="INSTALLFOLDER" Target="[INSTALLFOLDER]Glasem.exe" Icon="Logo.exe" />
-          <Shortcut Id="Ayu" Name="Glasem - AyuGram" WorkingDirectory="INSTALLFOLDER" Target="[INSTALLFOLDER]Glasem-Ayu.exe" Icon="Logo.exe" />
+          <?ifndef Unified ?>
+            <Shortcut Id="Ayu" Name="Glasem - AyuGram" WorkingDirectory="INSTALLFOLDER" Target="[INSTALLFOLDER]Glasem-Ayu.exe" Icon="Logo.exe" />
+          <?endif?>
           <RemoveFolder Id="RemoveMenu" On="uninstall" />
         </Component>
       </Directory>
     </StandardDirectory>
     <Feature Id="Main" Title="Glasem">
-      <ComponentRef Id="Shell"/><ComponentRef Id="Engine"/><ComponentRef Id="Graphics"/><ComponentRef Id="Links"/>
+      <ComponentRef Id="Shell"/><ComponentRef Id="Engine"/><ComponentRef Id="Links"/>
+      <?ifdef D3D ?>
+        <ComponentRef Id="Graphics"/>
+      <?endif?>
     </Feature>
   </Package>
 </Wix>

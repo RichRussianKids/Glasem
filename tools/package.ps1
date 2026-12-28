@@ -39,7 +39,9 @@ try {
     if ($LASTEXITCODE) { throw 'Glasem host build failed.' }
     $target = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
     Copy-Item -LiteralPath (Join-Path $target 'release/glasem.exe') -Destination (Join-Path $payload 'Glasem.exe')
-    Copy-Item -LiteralPath (Join-Path $payload 'Glasem.exe') -Destination (Join-Path $payload 'Glasem-Ayu.exe')
+    if (!$NativeCore) {
+        Copy-Item -LiteralPath (Join-Path $payload 'Glasem.exe') -Destination (Join-Path $payload 'Glasem-Ayu.exe')
+    }
     Copy-Item -LiteralPath 'desktop/Telegram/Resources/Glasem.tdesktop-theme' -Destination $payload
     Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $payload 'LICENSE.txt')
     Copy-Item -LiteralPath 'README.md' -Destination (Join-Path $payload 'README.txt')

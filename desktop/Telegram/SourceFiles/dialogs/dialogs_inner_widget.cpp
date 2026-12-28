@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_inner_widget.h"
+#include "glasem/panels.h"
 
 #include "dialogs/dialogs_three_state_icon.h"
 #include "dialogs/ui/chat_search_empty.h"
@@ -1023,6 +1024,9 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 	auto fullWidth = width();
 	const auto r = e->rect();
 	auto dialogsClip = r;
+	if (Glasem::Enabled() && !_savedSublists) {
+		Glasem::Paint(p, this, r);
+	}
 	const auto ms = crl::now();
 	const auto childListShown = _childListShown.current();
 	auto context = Ui::PaintContext{
@@ -2033,6 +2037,9 @@ void InnerWidget::paintPeerSearchResult(
 }
 
 QBrush InnerWidget::currentBg() const {
+	if (Glasem::Enabled() && !_savedSublists && !_childListShown.current().shown) {
+		return QBrush(Qt::transparent);
+	}
 	return anim::brush(
 		st::dialogsBg,
 		st::dialogsBgOver,

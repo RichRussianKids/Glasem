@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "mainwidget.h"
+#include "glasem/panels.h"
 
 #include "api/api_updates.h"
 #include "api/api_views.h"
@@ -289,6 +290,20 @@ MainWidget::MainWidget(
 	: nullptr)
 , _playerPlaylist(this, _controller)
 , _changelogs(Core::Changelogs::Create(&controller->session())) {
+	Glasem::Decorate(_history.get(), lifetime());
+	if (_dialogs) Glasem::Decorate(_dialogs.get(), lifetime());
+	const auto &appearance = AyuSettings::getInstance();
+	rpl::combine(
+		appearance.glasemGlassValue(),
+		appearance.glasemBlurValue(),
+		appearance.glasemTintValue()
+	) | rpl::skip(1) | rpl::on_next([this](bool, int, int) {
+		updateControlsGeometry();
+		window()->update();
+		for (const auto child : window()->findChildren<QWidget*>()) {
+			if (child->isVisible()) child->update();
+		}
+	}, lifetime());
 	if (_dialogs) {
 		setupConnectingWidget();
 	}
@@ -2547,6 +2562,10 @@ void MainWidget::showFinished() {
 }
 
 void MainWidget::paintEvent(QPaintEvent *e) {
+	if (Glasem::Enabled() && !_showAnimation) {
+		QPainter p(this);
+		Glasem::Paint(p, this, e->rect(), false);
+	}
 	if (_background) {
 		checkChatBackground();
 	}
@@ -2767,7 +2786,9 @@ void MainWidget::updateControlsGeometry() {
 			accumulate_min(
 				dialogsWidth,
 				width() - st::columnMinimalWidthMain);
-			_dialogs->setGeometryToLeft(0, 0, dialogsWidth, height());
+			const auto gap = (Glasem::Enabled()
+				&& dialogsWidth >= st::columnMinimalWidthLeft + 16) ? 8 : 0;
+			_dialogs->setGeometryToLeft(gap, 0, dialogsWidth - 2 * gap, height());
 		}
 		if (_sideShadow) {
 			_sideShadow->setGeometryToLeft(

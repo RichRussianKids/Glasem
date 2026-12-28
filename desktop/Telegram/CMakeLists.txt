@@ -2338,6 +2338,7 @@ PRIVATE
     logs.cpp
     logs.h
     main.cpp
+    glasem/panels.h
     mainwidget.cpp
     mainwidget.h
     mainwindow.cpp

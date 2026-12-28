@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
-//! Two isolated profiles. Telegram Web and the Qt client own their respective
-//! Telegram authentication, network access, updates and account storage.
+//! A custom core owns the entire UI and session. The legacy Web entry point
+//! remains available for development builds without a pinned native core.
 mod edges;
 mod glass;
 mod settings;
@@ -94,6 +94,9 @@ fn ayu_link(name: &str) -> Option<&'static str> {
     }
 }
 fn run() -> io::Result<()> {
+    if let Some(expected) = NATIVE {
+        return start_native(expected);
+    }
     let link = env::args().skip(1).find_map(|s| ayu_link(&s));
     let ayu = env::current_exe()?
         .file_stem()
@@ -145,6 +148,29 @@ fn run() -> io::Result<()> {
     };
     glass::run(child, &prefs, alpha, resume.is_some())
 }
+fn native_command(root: &Path, base: PathBuf, digest: &str) -> io::Result<Command> {
+    let client = root.join("core/GlasemCore.exe");
+    verify(&client, digest)?;
+    let dir = profile(base);
+    fs::create_dir_all(&dir)?;
+    let mut command = Command::new(&client);
+    command
+        .current_dir(client.parent().unwrap())
+        .arg("-workdir")
+        .arg(dir)
+        .arg("-noupdate");
+    Ok(command)
+}
+
+fn start_native(expected: &str) -> io::Result<()> {
+    let exe = env::current_exe()?;
+    let base =
+        env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("Недоступен LOCALAPPDATA"))?;
+    // The Qt app owns single-instance IPC, the tray and display settings.
+    native_command(exe.parent().unwrap(), base.into(), expected)?.spawn()?;
+    Ok(())
+}
+
 fn main() {
     if let Err(e) = run() {
         glass::error(&e.to_string());
@@ -154,6 +180,31 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unified_launch_uses_only_the_pinned_core_and_desktop_profile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("core")).unwrap();
+        let file = root.join("core/GlasemCore.exe");
+        fs::write(&file, b"fixture").unwrap();
+        let digest = Sha256::digest(b"fixture")
+            .iter()
+            .fold(String::new(), |mut s, byte| {
+                use std::fmt::Write;
+                write!(s, "{byte:02x}").unwrap();
+                s
+            });
+        let command = native_command(root, root.into(), &digest).unwrap();
+        assert_eq!(command.get_program(), file.as_os_str());
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args.len(), 3);
+        assert_eq!(args[0], "-workdir");
+        assert_eq!(args[1], root.join("Glasem/Desktop"));
+        assert_eq!(args[2], "-noupdate");
+        assert!(!root.join("Glasem/Web").exists());
+        fs::write(&file, b"other").unwrap();
+        assert!(native_command(root, root.into(), &digest).is_err());
+    }
     #[test]
     fn ayu_shortcuts_match_native_controls() {
         let source =

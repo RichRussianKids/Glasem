@@ -705,6 +705,42 @@ void MainMenu::setupMenu() {
 			st::mainMenuButton,
 			std::move(descriptor));
 	};
+	addAction(
+		rpl::single(u"Glasem · AyuGram"_q),
+		{ &st::menuIconSettings }
+	)->setClickedCallback([controller] {
+		controller->showSettings(Settings::AyuMain::Id());
+	});
+	const auto deleted = addAction(
+		tr::ayu_SaveDeletedMessages(),
+		{ &st::menuIconRestore }
+	)->toggleOn(settings.saveDeletedMessagesValue());
+	deleted->toggledChanges() | rpl::on_next([](bool enabled) {
+		AyuSettings::getInstance().setSaveDeletedMessages(enabled);
+	}, deleted->lifetime());
+	const auto edits = addAction(
+		tr::ayu_SaveMessagesHistory(),
+		{ &st::ayuEditsHistoryIcon }
+	)->toggleOn(settings.saveMessagesHistoryValue());
+	edits->toggledChanges() | rpl::on_next([](bool enabled) {
+		AyuSettings::getInstance().setSaveMessagesHistory(enabled);
+	}, edits->lifetime());
+	if (settings.showGhostToggleInDrawer()) {
+		auto values = settings.useGlobalGhostModeValue()
+			| rpl::map([controller](bool) {
+				return AyuSettings::ghost(&controller->session()).ghostModeActiveValue();
+			})
+			| rpl::flatten_latest();
+		const auto ghost = addAction(
+			tr::ayu_GhostModeToggle(),
+			{ &st::ayuGhostIcon }
+		)->toggleOn(std::move(values));
+		ghost->toggledChanges() | rpl::on_next([controller](bool enabled) {
+			AyuSettings::ghost(&controller->session()).setGhostModeEnabled(enabled);
+		}, ghost->lifetime());
+	}
+	_menu->add(object_ptr<Ui::PlainShadow>(_menu),
+		{ 0, st::mainMenuSkip, 0, st::mainMenuSkip });
 	if (!_controller->session().supportMode()) {
 		if (settings.showMyProfileInDrawer())
 		_menu->add(
@@ -886,28 +922,6 @@ void MainMenu::setupMenu() {
 		}
 	}, _nightThemeToggle->lifetime());
 
-	}
-
-	if (settings.showGhostToggleInDrawer()) {
-		auto ghostActiveChanges = AyuSettings::getInstance().useGlobalGhostModeValue()
-			| rpl::map([controller = _controller](bool) {
-				return AyuSettings::ghost(&controller->session()).ghostModeActiveValue();
-			})
-			| rpl::flatten_latest();
-
-		const auto ghostModeToggle = addAction(
-			tr::ayu_GhostModeToggle(),
-			{&st::ayuGhostIcon}
-		)->toggleOn(std::move(ghostActiveChanges));
-
-		ghostModeToggle->toggledChanges(
-		) | rpl::on_next(
-			[controller = _controller](bool ghostMode)
-			{
-				auto &ghost = AyuSettings::ghost(&controller->session());
-				ghost.setGhostModeEnabled(ghostMode);
-			},
-			ghostModeToggle->lifetime());
 	}
 
 	if (settings.showStreamerToggleInDrawer()) {

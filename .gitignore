@@ -1,4 +1,7 @@
 /target/
+/Libraries/
+/ThirdParty/
+/desktop/out/
 *.exe
 *.pdb
 .env*

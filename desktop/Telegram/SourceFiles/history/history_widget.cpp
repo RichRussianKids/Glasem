@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_widget.h"
+#include "glasem/panels.h"
 
 #include "api/api_compose_with_ai.h"
 #include "api/api_editing.h"
@@ -11620,11 +11621,16 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 		updateListSize();
 	}
 
-	Window::SectionWidget::PaintBackground(
-		controller(),
-		controller()->currentChatTheme(),
-		this,
-		e->rect());
+	if (Glasem::Enabled()) {
+		QPainter background(this);
+		Glasem::Paint(background, this, e->rect());
+	} else {
+		Window::SectionWidget::PaintBackground(
+			controller(),
+			controller()->currentChatTheme(),
+			this,
+			e->rect());
+	}
 
 	Painter p(this);
 	const auto clip = e->rect();

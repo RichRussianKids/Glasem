@@ -1,5 +1,24 @@
 # Glasem Desktop
 
+## Разработка единого клиента для Windows
+
+Ветка `native/unified` переносит оформление в AyuGram Desktop. Нативная сборка использует один ярлык Glasem и профиль `%LOCALAPPDATA%\Glasem\Desktop`. Если раньше использовался только Telegram Web, при первом запуске нужен вход по QR. Данные профиля Web остаются на месте.
+
+В главном меню находятся переключатели призрака, сохранения удалённых сообщений и истории правок. Пункт **Glasem · AyuGram** открывает остальные настройки в текущем клиенте. Параметры стекла находятся в разделе оформления AyuGram. Отображение кнопки призрака зависит от настроек главного меню. Стекло рисуется по обоям Windows, открытые под окном приложения не захватываются.
+
+Нативная версия в разработке. Полная сборка и проверка переписки ещё не выполнены. Шесть веб-раскладок пока не перенесены.
+
+Для локальной проверки откройте PowerShell 7 в корне короткого пути без пробелов. Требования перечислены в [инструкции AyuGram](desktop/docs/building-win.md). Для Rust нужен стабильный набор инструментов MSVC.
+
+```powershell
+./tools/build-native.ps1 -CheckOnly -TestOnly
+./tools/build-native.ps1 -TestOnly
+```
+
+Для выпуска задайте переменные окружения `TDESKTOP_API_ID` и `TDESKTOP_API_HASH` для своего приложения и выполните `./tools/build-native.ps1`. Тестовые параметры Telegram предназначены только для локальной проверки. Для установки через MSI распакуйте `target/dist/Glasem-native-win64.zip` и передайте папку Glasem в `tools/installer.ps1 -Payload` вместе с каталогом `-Destination`. Нужны WiX 5 и WixToolset.UI.wixext.
+
+## Предыдущая стабильная версия с двумя режимами
+
 **Windows x64 · 0.5.1**
 
 [Установщик Windows x64](https://github.com/RichRussianKids/Glasem/releases/download/v0.5.1/Glasem-0.5.1-win64.msi) · [Скачать ZIP для Windows](https://github.com/RichRussianKids/Glasem/releases/download/v0.5.1/Glasem-0.5.1-win64.zip) · [Релизы](https://github.com/RichRussianKids/Glasem/releases)
