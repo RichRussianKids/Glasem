@@ -85,6 +85,15 @@ pub struct Effect {
     legacy: Legacy,
 }
 impl Effect {
+    pub fn restore(&mut self, frame: &eframe::Frame, rebuild: bool) {
+        if rebuild || self.failed {
+            self.legacy.sync(frame, false);
+            self.air = None;
+            self.failed = false;
+        } else if let Some(air) = &mut self.air {
+            air.invalidate();
+        }
+    }
     pub fn update(
         &mut self,
         frame: &eframe::Frame,

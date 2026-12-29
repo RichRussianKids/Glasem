@@ -219,6 +219,8 @@ impl Glasem {
         let query = self.account.find.clone().unwrap_or_default().to_lowercase();
         let demo = self.account.stage == Stage::Demo;
         let mut photo = None;
+        let mut destination = None;
+        let mut enlarge = None;
         let mut earlier = None;
         let mut reply = None;
         let mut edit = None;
@@ -307,6 +309,8 @@ impl Glasem {
                                 } else {
                                     tint(5, 11, 20, 121)
                                 };
+                                let mut hovered_link=None;
+                                let mut hovered_photo=false;
                                 let body = Frame::NONE
                                     .fill(fill)
                                     .corner_radius(self.prefs.message_radius)
@@ -353,35 +357,58 @@ impl Glasem {
                                                 if m.photo {
                                                     if demo {
                                                         landscape(ui, width.min(300.));
-                                                    } else if let Some(img) =
-                                                        self.account.photos.get(&(id, m.id))
-                                                    {
-                                                        ui.add(
-                                                            Image::new(img)
-                                                                .max_width(width)
-                                                                .max_height(380.)
-                                                                .corner_radius(9),
-                                                        );
-                                                    } else if ui
-                                                        .button("Открыть фотографию")
-                                                        .clicked()
-                                                    {
-                                                        photo = Some(m.id);
+                                                    } else {
+                                                        let key = (id, m.id);
+                                                        let cached = self.account.previews.get(&key);
+                                                        if let Some(img) = self
+                                                            .account
+                                                            .photos
+                                                            .get(&key)
+                                                            .or_else(|| cached.and_then(Option::as_ref))
+                                                        {
+                                                            let response = ui.add(
+                                                                Image::new(img)
+                                                                    .max_width(width.min(360.))
+                                                                    .max_height(310.)
+                                                                    .corner_radius(12),
+                                                            );
+                                                            hovered_photo = response.contains_pointer();
+                                                        } else {
+                                                            let (r, response) = ui.allocate_exact_size(vec2(width.min(292.), 174.), Sense::hover());
+                                                            hovered_photo = response.contains_pointer();
+                                                            ui.painter().rect_filled(r, 12, white(16));
+                                                            let caption = if cached.is_some() {
+                                                                "Показать фото"
+                                                            } else {
+                                                                "Фото  ·  Загрузка…"
+                                                            };
+                                                            label(
+                                                                ui.painter(),
+                                                                r.center(),
+                                                                Align2::CENTER_CENTER,
+                                                                caption,
+                                                                14.,
+                                                                false,
+                                                                DIM,
+                                                            );
+                                                            if cached.is_none()
+                                                                && ui.is_rect_visible(r)
+                                                                && self.account.loading.len() < 3
+                                                                && self.account.loading.insert(key)
+                                                            {
+                                                                let _ = self.link.tx.send(Request::Preview(id, m.id));
+                                                            }
+                                                        }
+                                                        if hovered_photo {
+                                                            ui.ctx().set_cursor_icon(CursorIcon::ZoomIn);
+                                                        }
+
                                                     }
                                                 }
                                                 if !m.text.is_empty()
                                                     && !(m.photo && m.text == "Фотография")
                                                 {
-                                                    ui.add(
-                                                        Label::new(
-                                                            RichText::new(
-                                                                self.prefs.display(&m.text),
-                                                            )
-                                                            .size(self.prefs.size)
-                                                            .color(INK),
-                                                        )
-                                                        .wrap(),
-                                                    );
+                                                    hovered_link=links::message(ui,&self.prefs.display(&m.text),self.prefs.size);
                                                 }
                                                 if !m.deleted
                                                     && !m.reactions.is_empty()
@@ -435,6 +462,17 @@ impl Glasem {
                                     Id::new(("menu", id, m.id)),
                                     Sense::click(),
                                 );
+                                if bubble_response.clicked() {
+                                    if hovered_photo {
+                                        if let Some(img) = self.account.photos.get(&(id, m.id)) {
+                                            enlarge = Some(img.clone());
+                                        } else {
+                                            photo = Some(m.id);
+                                        }
+                                    } else if hovered_link.is_some() {
+                                        destination = hovered_link;
+                                    }
+                                }
                                 Popup::context_menu(&bubble_response)
                                     .frame(Frame::NONE)
                                     .show(|ui| {
@@ -446,147 +484,131 @@ impl Glasem {
                                                 self.prefs.menu_blur,
                                             ),
                                             |ui| {
-                                                if !demo && !m.deleted {
-                                                    ui.add_enabled_ui(self.pending.is_none(), |ui| {
-                                            use network::Action;
-                                            if ui.button("↗     Переслать").clicked(){
-                                                forward=Some(m.id);
-                                                ui.close();
-                                            }
-                                            if let Some(name)=&m.filename && ui.button("▤     Копировать имя файла").clicked(){
-                                                ctx.copy_text(name.clone());ui.close();
-                                            }
-                                            ui.menu_button("A     Перевести",|ui|{
-                                                for (lang,name) in [("ru","Русский"),("en","English"),("uk","Українська"),("de","Deutsch"),("es","Español")]{
-                                                    if ui.button(name).clicked(){action=Some((m.id,Action::Translate(lang)));ui.close();}
-                                                }
-                                            });
-                                            if self.prefs.show_reactions(&chat) {
-                                                ui.menu_button("♡     Реакция", |ui| {
+                                                use crate::message_menu::{row, sub};
+                                                use network::Action;
+                                                if !demo && !m.deleted && self.prefs.show_reactions(&chat) {
                                                     ui.horizontal(|ui| {
-                                                        for emoji in
-                                                            ["👍", "❤", "🔥", "😁", "👏", "👎"]
-                                                        {
+                                                        ui.spacing_mut().item_spacing.x = 3.;
+                                                        ui.spacing_mut().button_padding=vec2(4.,4.);
+                                                        for emoji in ["👍", "❤", "🔥", "😁", "👏", "👎"] {
                                                             if ui
-                                                                .button(
-                                                                    RichText::new(emoji).size(19.),
+                                                                .add_enabled(
+                                                                    self.pending.is_none(),
+                                                                    Button::new(RichText::new(emoji).size(23.))
+                                                                        .min_size(vec2(37., 36.))
+                                                                        .corner_radius(12),
                                                                 )
                                                                 .clicked()
                                                             {
-                                                                action = Some((
-                                                                    m.id,
-                                                                    Action::Reaction(Some(emoji)),
-                                                                ));
+                                                                action = Some((m.id, Action::Reaction(Some(emoji))));
                                                                 ui.close();
                                                             }
                                                         }
                                                     });
-                                                    if ui.button("Убрать мои реакции").clicked()
+                                                    if !m.reactions.is_empty()
+                                                        && ui
+                                                            .add_enabled(self.pending.is_none(), Button::new("Убрать мои реакции"))
+                                                            .clicked()
                                                     {
-                                                        action =
-                                                            Some((m.id, Action::Reaction(None)));
+                                                        action = Some((m.id, Action::Reaction(None)));
                                                         ui.close();
                                                     }
-                                                });
-                                            }
-                                            if !chat.own_dialog
-                                                && ui.button("☆     В Избранное").clicked()
-                                            {
-                                                action = Some((m.id, Action::Save));
-                                                ui.close();
-                                            }
-                                            ui.menu_button(
-                                                if m.pinned {
-                                                    "Открепить"
-                                                } else {
-                                                    "Закрепить"
-                                                },
-                                                |ui| {
-                                                    ui.weak("Изменить закрепление для чата?");
-                                                    if ui.button("Подтвердить").clicked()
-                                                    {
-                                                        action =
-                                                            Some((m.id, Action::Pin(!m.pinned)));
-                                                        ui.close();
-                                                    }
-                                                },
-                                            );
-                                        });
+                                                    ui.separator();
                                                 }
-                                                if ui
-                                                    .button("Скрыть до перезапуска")
-                                                    .on_hover_text(
-                                                        "Только в этой переписке на экране",
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    hide = Some(m.id);
-                                                    ui.close();
-                                                }
-                                                if ui.button("▣     Копировать").clicked()
-                                                {
-                                                    ctx.copy_text(m.text.clone());
-                                                    ui.close();
-                                                }
-                                                if ui.button("#     Копировать ID").clicked()
-                                                {
-                                                    ctx.copy_text(m.id.to_string());
-                                                    ui.close();
-                                                }
-                                                if let Some(edits) =
-                                                    self.account.archive.edits(id, m.id)
-                                                {
-                                                    ui.menu_button(
-                                                        "История правок",
-                                                        |ui| {
-                                                            ui.set_max_width(320.);
-                                                            ScrollArea::vertical()
-                                                                .max_height(280.)
-                                                                .show(ui, |ui| {
-                                                                    for (index, text) in edits
-                                                                        .iter()
-                                                                        .enumerate()
-                                                                        .rev()
-                                                                    {
-                                                                        ui.weak(format!(
-                                                                            "Версия {}",
-                                                                            index + 1
-                                                                        ));
-                                                                        ui.add(
-                                                                            Label::new(
-                                                                                text.as_str(),
-                                                                            )
-                                                                            .wrap(),
-                                                                        );
-                                                                        ui.separator();
-                                                                    }
-                                                                });
-                                                        },
-                                                    );
-                                                }
-                                                if m.deleted {
-                                                    return;
-                                                }
-                                                if !chat.channel
-                                                    && m.retainable
-                                                    && ui.button("Повторить в черновике").clicked()
-                                                {
-                                                    repeat = Some(m.text.clone());
-                                                    ui.close();
-                                                }
-                                                if !chat.channel
-                                                    && ui.button("↩     Ответить").clicked()
-                                                {
+                                                if !m.deleted && !chat.channel && row(ui, "reply", "Ответить").clicked() {
                                                     reply = Some(m.id);
                                                     ui.close();
                                                 }
-                                                if m.own
-                                                    && !m.photo
-                                                    && ui.button("✎     Изменить").clicked()
+                                                if row(ui, "copy", "Копировать").clicked() {
+                                                    ctx.copy_text(m.text.clone());
+                                                    ui.close();
+                                                }
+                                                if let Some(name) = &m.filename
+                                                    && row(ui, "copy", "Имя файла").clicked()
+                                                {
+                                                    ctx.copy_text(name.clone());
+                                                    ui.close();
+                                                }
+                                                if !demo && !m.deleted {
+                                                    ui.add_enabled_ui(self.pending.is_none(), |ui| {
+                                                        sub(ui, "lang", "Перевести", |ui| {
+                                                            for (lang, name) in [
+                                                                ("ru", "Русский"),
+                                                                ("en", "English"),
+                                                                ("uk", "Українська"),
+                                                                ("de", "Deutsch"),
+                                                                ("es", "Español"),
+                                                            ] {
+                                                                if ui.button(name).clicked() {
+                                                                    action = Some((m.id, Action::Translate(lang)));
+                                                                    ui.close();
+                                                                }
+                                                            }
+                                                        });
+                                                        if row(ui, "send", "Переслать").clicked() {
+                                                            forward = Some(m.id);
+                                                            ui.close();
+                                                        }
+                                                        if !chat.own_dialog && row(ui, "save", "В Избранное").clicked() {
+                                                            action = Some((m.id, Action::Save));
+                                                            ui.close();
+                                                        }
+                                                        sub(
+                                                            ui,
+                                                            "pin",
+                                                            if m.pinned {
+                                                                "Открепить"
+                                                            } else {
+                                                                "Закрепить"
+                                                            },
+                                                            |ui| {
+                                                                ui.weak("Изменить закрепление для чата?");
+                                                                if ui.button("Подтвердить").clicked() {
+                                                                    action = Some((m.id, Action::Pin(!m.pinned)));
+                                                                    ui.close();
+                                                                }
+                                                            },
+                                                        );
+                                                    });
+                                                }
+                                                if !m.deleted && !chat.channel && m.own && !m.photo && row(ui, "edit", "Изменить").clicked()
                                                 {
                                                     edit = Some((m.id, m.text.clone()));
                                                     ui.close();
                                                 }
+                                                ui.separator();
+                                                if let Some(edits) = self.account.archive.edits(id, m.id) {
+                                                    sub(ui, "history", "История правок", |ui| {
+                                                        ui.set_max_width(320.);
+                                                        ScrollArea::vertical().max_height(280.).show(ui, |ui| {
+                                                            for (index, text) in edits.iter().enumerate().rev() {
+                                                                ui.weak(format!("Версия {}", index + 1));
+                                                                ui.add(Label::new(text.as_str()).wrap());
+                                                                ui.separator();
+                                                            }
+                                                        });
+                                                    });
+                                                }
+
+                                                sub(ui, "history", "Ещё", |ui| {
+                                                    if row(ui, "id", "Копировать ID").clicked() {
+                                                        ctx.copy_text(m.id.to_string());
+                                                        ui.close();
+                                                    }
+                                                    if !m.deleted
+                                                        && !chat.channel
+                                                        && m.retainable
+                                                        && row(ui, "edit", "Повторить в черновике").clicked()
+                                                    {
+                                                        repeat = Some(m.text.clone());
+                                                        ui.close();
+                                                    }
+                                                    if row(ui, "hide", "Скрыть до перезапуска").clicked() {
+                                                        hide = Some(m.id);
+                                                        ui.close();
+                                                    }
+                                                });
+
                                             },
                                         );
                                     });
@@ -604,6 +626,37 @@ impl Glasem {
                         ui.add_space(4.);
                     });
             });
+        if let Some(target) = destination {
+            match target {
+                links::Target::Chat(name) if !demo => {
+                    self.account.resolve = Some(name);
+                    ctx.request_repaint();
+                }
+                links::Target::Url(url) => ctx.open_url(OpenUrl::new_tab(url)),
+                _ => {}
+            }
+        }
+        if enlarge.is_some() {
+            self.account.viewer = enlarge;
+        }
+        if let Some(img) = &self.account.viewer {
+            let mut open = true;
+            Window::new("Фото")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.add(
+                        Image::new(img)
+                            .max_size(ctx.content_rect().size() * 0.8)
+                            .corner_radius(10),
+                    );
+                });
+            if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.account.viewer = None;
+            }
+        }
         if let Some(text) = repeat {
             let d = self.account.drafts.entry(id).or_default();
             if d.edit.is_none() {

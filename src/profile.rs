@@ -523,19 +523,24 @@ impl Glasem {
                                 }
                             });
                         });
+                        let mut cancel_edit=false;
                         if let Some((first, last)) = &mut card.edit {
                             block().show(ui, |ui| {
-                                ui.label("Контакт Telegram");
-                                ui.add(TextEdit::singleline(first).hint_text("Имя").char_limit(64));
-                                ui.add(
-                                    TextEdit::singleline(last)
-                                        .hint_text("Фамилия")
-                                        .char_limit(64),
-                                );
+                                ui.set_width(310.);
+                                ui.spacing_mut().item_spacing.y=9.;
+                                ui.label(RichText::new("Изменить контакт").font(font(16.,true)));
+                                for (field,title) in [(first as &mut String,"Имя"),(last as &mut String,"Фамилия")]{
+                                    Frame::NONE.fill(white(15)).corner_radius(10).inner_margin(Margin::symmetric(12,7)).show(ui,|ui|{
+                                        ui.label(RichText::new(title).color(DIM).size(12.));
+                                        ui.add(TextEdit::singleline(field).frame(false).desired_width(286.).font(font(16.,false)).char_limit(64));
+                                    });
+                                }
+                                ui.horizontal(|ui|{
+                                if ui.add(Button::new("Отмена").corner_radius(10).fill(white(16)).min_size(vec2(112.,36.))).clicked(){cancel_edit=true;}
                                 if ui
                                     .add_enabled(
                                         ready && !first.trim().is_empty(),
-                                        Button::new("Сохранить контакт"),
+                                        Button::new(RichText::new("Сохранить").color(Color32::from_rgb(12,40,44))).fill(MINT).corner_radius(10).min_size(vec2(188.,36.)),
                                     )
                                     .clicked()
                                 {
@@ -544,8 +549,10 @@ impl Glasem {
                                         Change::Name(first.trim().into(), last.trim().into()),
                                     ));
                                 }
+                                });
                             });
                         }
+                        if cancel_edit{card.edit=None;}
                         block().show(ui, |ui| {
                             ui.set_width(310.);
                             let blue = Color32::from_rgb(39, 146, 224);

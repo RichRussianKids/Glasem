@@ -281,6 +281,7 @@ impl Glasem {
                     save|=ui.add(Slider::new(&mut self.prefs.message_radius,0..=22).text("Углы сообщений")).changed();
                     save|=ui.add(Slider::new(&mut self.prefs.avatar_radius,0..=22).text("Углы аватаров")).changed();
                     save|=ui.checkbox(&mut self.prefs.frost,"Размытие").changed();
+                    if !self.prefs.wallpaper{ui.weak("Восстановить стекло  ·  Ctrl + Shift + B");}
                     ui.horizontal(|ui|{
                         save|=ui.selectable_value(&mut self.prefs.wallpaper,false,"Живой фон").changed();
                         save|=ui.selectable_value(&mut self.prefs.wallpaper,true,"Статичные обои").changed();
@@ -304,6 +305,7 @@ impl Glasem {
                     .add(Slider::new(&mut self.prefs.size, 13.0..=23.0).text("Текст сообщений"))
                     .changed();
                 ui.separator();
+                self.emoji.apple.settings(ui);
                 ui.strong("Всплывающие меню");
                 ui.horizontal(|ui|{save|=ui.color_edit_button_srgb(&mut self.prefs.menu_color).changed();ui.label("Цвет тонировки");});
                 save|=ui.add(Slider::new(&mut self.prefs.menu_alpha,70..=255).text("Плотность")).changed();

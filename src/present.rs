@@ -104,19 +104,26 @@ impl Surface {
             if style & WS_EX_LAYERED as i32 == 0 {
                 SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED as i32);
             }
-            if UpdateLayeredWindow(
-                hwnd,
-                null_mut(),
-                null(),
-                &size,
-                self.dc,
-                &POINT::default(),
-                0,
-                &blend,
-                ULW_ALPHA,
-            ) == 0
-            {
+            let submit = || {
+                UpdateLayeredWindow(
+                    hwnd,
+                    null_mut(),
+                    null(),
+                    &size,
+                    self.dc,
+                    &POINT::default(),
+                    0,
+                    &blend,
+                    ULW_ALPHA,
+                )
+            };
+            if submit() == 0 {
+                // A constant-alpha override prevents per-pixel updates until the style is reset.
                 SetWindowLongW(hwnd, GWL_EXSTYLE, style & !(WS_EX_LAYERED as i32));
+                SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED as i32);
+                if submit() == 0 {
+                    crate::backdrop::raw_accent(hwnd, true);
+                }
             }
         }
     }
@@ -130,6 +137,7 @@ pub fn schedule(ctx: &Context, frame: &eframe::Frame, rect: Rect) {
         return;
     };
     let window = win.hwnd.get();
+    let repaint = ctx.clone();
     let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
         let [w, h] = info.screen_size_px.map(|s| s as i32);
         let hwnd = window as HWND;
@@ -146,6 +154,7 @@ pub fn schedule(ctx: &Context, frame: &eframe::Frame, rect: Rect) {
             || current.right != w
             || current.bottom != h
         {
+            repaint.request_repaint_after(std::time::Duration::from_millis(32));
             return;
         }
         SURFACE.with_borrow_mut(|slot| {
@@ -173,9 +182,14 @@ pub fn popup(ui: &mut Ui, prefs: ([u8; 3], u8, u8), content: impl FnOnce(&mut Ui
         .fill(crate::tint(r, g, b, prefs.1))
         .stroke(Stroke::new(1_f32, crate::white(22)));
     let out = frame.show(ui, |ui| {
-        ui.set_width(228.);
-        ui.spacing_mut().item_spacing.y = 3.;
-        ui.spacing_mut().interact_size.y = 30.;
+        ui.set_width(246.);
+        ui.spacing_mut().item_spacing.y = 2.;
+        ui.spacing_mut().interact_size.y = 34.;
+        ui.style_mut()
+            .text_styles
+            .insert(TextStyle::Button, crate::font(15., false));
+        ui.visuals_mut().widgets.hovered.corner_radius = CornerRadius::same(9);
+        ui.visuals_mut().widgets.hovered.weak_bg_fill = crate::white(22);
         ui.spacing_mut().button_padding = vec2(10., 7.);
         ui.style_mut().visuals.button_frame = false;
         ui.with_layout(Layout::top_down_justified(Align::LEFT), content);

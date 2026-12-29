@@ -1,8 +1,8 @@
-# Glasem Rust · 0.6.0-beta.7
+# Glasem Rust · 0.6.0-beta.8
 
 Экспериментальный клиент Telegram для Windows x64 на Rust. Интерфейс и переписка работают в одном окне. WebView, Qt и отдельный AyuGram для запуска не нужны. Это независимый проект, часть функций AyuGram ещё предстоит перенести.
 
-[Установщик и портативная версия для Windows x64](https://github.com/RichRussianKids/Glasem/releases/tag/v0.6.0-beta.7)
+[Установщик и портативная версия для Windows x64](https://github.com/RichRussianKids/Glasem/releases/tag/v0.6.0-beta.8)
 
 ## Запуск
 
@@ -12,7 +12,15 @@
 
 На телефоне откройте **Telegram → Настройки → Устройства → Подключить устройство** и отсканируйте код. Если включена двухэтапная проверка, введите облачный пароль. Также доступен вход по номеру телефона. [Описание QR-входа в Telegram](https://core.telegram.org/api/qr-login).
 
-## Новое в beta.7
+## Новое в beta.8
+
+- Нажмите @имя или короткую ссылку t.me в сообщении, чтобы открыть чат. Обычные веб-ссылки открываются через браузер.
+- Миниатюры видимых фото загружаются в фоне, до трёх одновременно. Клик открывает увеличенное фото, Esc закрывает просмотр. Для спойлеров и временных фото автопросмотр отключён.
+- В меню сообщения есть быстрые реакции и отдельное подменю «Ещё». Обновлена форма изменения контакта.
+- Для восстановления прозрачности после сбоя Windows нажмите Ctrl + Shift + B.
+- В разделе «Оформление» можно установить Apple Emoji 16. Клиент загружает [таблицу и изображения](https://github.com/iamcal/emoji-data) из пакетов emoji-datasource и emoji-datasource-apple через jsDelivr по нажатию кнопки, проверяет SHA-256 и сохраняет их локально. Графика Apple не включена в дистрибутив. Без набора и для отсутствующих символов используется системный шрифт. Пользовательские эмодзи Telegram обрабатываются отдельно.
+
+## В beta.7
 
 - Откройте меню ☰ или настройки сочетанием **Ctrl + запятая**. В разделе «Оформление» можно менять цвет, прозрачность и радиус размытия меню.
 - Нажмите имя чата и выберите вкладку, чтобы развернуть список файлов, ссылок или музыки. Звуковые файлы до 32 МБ можно слушать внутри клиента.
@@ -121,29 +129,3 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Групповой звук использует [tgcalls-rs](https://github.com/omauser119/tgcalls-rs) с WebRTC на Rust.
-
-## Emoji artwork
-
-[Fluent Emoji 3D](https://github.com/lobehub/fluent-emoji) · Copyright © 2023 LobeHub. Based on [Microsoft Fluent Emoji](https://github.com/microsoft/fluentui-emoji). Packaged as WebP.
-
-    MIT License
-
-    Copyright (c) Microsoft Corporation.
-
-    Permission is hereby granted, free of charge, to any person obtaining a copy
-    of this software and associated documentation files (the "Software"), to deal
-    in the Software without restriction, including without limitation the rights
-    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-    copies of the Software, and to permit persons to whom the Software is
-    furnished to do so, subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be included in all
-    copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-    SOFTWARE

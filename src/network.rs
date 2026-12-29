@@ -61,6 +61,8 @@ pub enum Request {
     History(i64, i32, bool),
     Send(i64, Draft, bool, bool),
     Photo(i64, i32),
+    Preview(i64, i32),
+    Resolve(String),
 }
 pub enum Event {
     Translation(String),
@@ -91,6 +93,8 @@ pub enum Event {
     History(i64, i32, Vec<Bubble>, bool),
     Sent(i64),
     Photo(i64, i32, egui::ColorImage),
+    Preview(i64, i32, Option<egui::ColorImage>),
+    Resolved(Box<Chat>),
     Error(String),
 }
 pub struct Link {
@@ -119,6 +123,26 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
         tokio::task::LocalSet::new().block_on(&rt, async move {
             let mut worker = Worker::default();
             while let Some(request) = requests.recv().await {
+                if let Request::Preview(id, mid) = request {
+                    let target = (worker.client(), worker.peer(id));
+                    let events = events.clone();
+                    let ctx = ctx.clone();
+                    tokio::spawn(async move {
+                        let img = match target {
+                            (Ok(client), Ok(peer)) => tokio::time::timeout(
+                                Duration::from_secs(12),
+                                preview(client, peer, mid),
+                            )
+                            .await
+                            .ok()
+                            .and_then(Result::ok),
+                            _ => None,
+                        };
+                        let _ = events.send(Event::Preview(id, mid, img));
+                        ctx.request_repaint();
+                    });
+                    continue;
+                }
                 if let Request::Gallery(id, tab, offset) = request {
                     if let Some(t) = worker.gallery_task.take() {
                         t.abort();
@@ -438,6 +462,44 @@ impl Worker {
 
     async fn handle(&mut self, r: Request, ghost: &AtomicBool) -> Result<Event> {
         match r {
+            Request::Preview(..) => unreachable!(),
+            Request::Resolve(name) => {
+                let p = self
+                    .client()?
+                    .resolve_username(&name)
+                    .await?
+                    .context("Такого пользователя или канала нет")?;
+                let id = p
+                    .id()
+                    .bot_api_dialog_id()
+                    .context("Нет идентификатора чата")?;
+                let peer = p
+                    .to_ref()
+                    .await
+                    .map_err(anyhow::Error::from_boxed)?
+                    .context("Чат недоступен")?;
+                self.peers.insert(id, peer);
+                if let Some(tx) = &self.avatar_tx {
+                    let _ = tx.send((id, p.clone()));
+                }
+                Ok(Event::Resolved(Box::new(Chat {
+                    id,
+                    peer: Some(peer),
+                    name: p.name().unwrap_or(&name).into(),
+                    username: p.username().unwrap_or(&name).into(),
+                    group: matches!(p, Peer::Group(_)),
+                    channel: matches!(p, Peer::Channel(_)),
+                    bot: matches!(&p,Peer::User(u) if u.is_bot()),
+                    verified: matches!(&p,Peer::User(u) if u.verified()),
+                    own_dialog: matches!(&p,Peer::User(u) if u.is_self()),
+                    contact: matches!(&p,Peer::User(u) if u.contact()),
+                    presence: match &p {
+                        Peer::User(u) => crate::profile::presence(u.status()),
+                        _ => Default::default(),
+                    },
+                    ..Default::default()
+                })))
+            }
             Request::Devices => {
                 let tl::enums::account::Authorizations::Authorizations(list) = self
                     .client()?
@@ -869,6 +931,52 @@ impl Worker {
     }
 }
 
+async fn preview(client: Client, peer: PeerRef, mid: i32) -> Result<egui::ColorImage> {
+    let rows = client.get_messages_by_id(peer, &[mid]).await?;
+    let m = rows
+        .first()
+        .and_then(Option::as_ref)
+        .context("Нет сообщения")?;
+    ensure!(
+        matches!(&m.raw,tl::enums::Message::Message(raw) if raw.ttl_period.is_none()),
+        "TTL"
+    );
+    let photo = m.photo().context("Нет фото")?;
+    ensure!(
+        !photo.is_spoiler() && photo.ttl_seconds().is_none(),
+        "Скрытое фото"
+    );
+    let sizes = photo.thumbs();
+    let thumb = sizes
+        .iter()
+        .filter(|s| (1..=384 * 1024).contains(&s.size()))
+        .min_by_key(|s| s.size().abs_diff(64000))
+        .context("Нет миниатюры")?;
+    let mut download = client.iter_download(thumb);
+    let mut data = Vec::new();
+    while let Some(chunk) = download.next().await? {
+        ensure!(data.len() + chunk.len() <= 384 * 1024, "Размер");
+        data.extend(chunk);
+        if data.len() >= thumb.size() {
+            break;
+        }
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut reader =
+            image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(4096);
+        limits.max_image_height = Some(4096);
+        limits.max_alloc = Some(64 << 20);
+        reader.limits(limits);
+        let img = reader.decode()?.thumbnail(600, 520).into_rgba8();
+        Ok(egui::ColorImage::from_rgba_unmultiplied(
+            [img.width() as usize, img.height() as usize],
+            img.as_raw(),
+        ))
+    })
+    .await?
+}
 async fn avatar_image(client: &Client, peer: Peer) -> Result<egui::ColorImage> {
     let photo = peer.photo(false).await?.context("Нет аватара")?;
     let mut download = client.iter_download(&photo);

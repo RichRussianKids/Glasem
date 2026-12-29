@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod air;
+mod apple;
 mod archive;
 mod art;
 mod backdrop;
@@ -8,6 +9,8 @@ mod emoji;
 mod folders;
 mod gallery;
 mod layout;
+mod links;
+mod message_menu;
 mod model;
 mod network;
 mod present;
@@ -88,6 +91,11 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    previews: HashMap<(i64, i32), Option<TextureHandle>>,
+    loading: std::collections::HashSet<(i64, i32)>,
+    viewer: Option<TextureHandle>,
+    resolve: Option<String>,
+    linked: Option<Chat>,
     translation: Option<String>,
     forward: Option<(i64, i32, String, Option<i64>)>,
     devices: Option<Vec<(String, String)>>,
@@ -247,6 +255,8 @@ impl Glasem {
             return;
         }
         self.account.selected = Some(id);
+        self.account.viewer = None;
+        self.account.previews.clear();
         self.account.profile = None;
         self.account.manual_unread = None;
         self.error.clear();
@@ -278,6 +288,7 @@ impl Glasem {
             if !matches!(
                 event,
                 Event::Live(..)
+                    | Event::Preview(..)
                     | Event::Voice(..)
                     | Event::VoiceReady(..)
                     | Event::Removed(..)
@@ -291,6 +302,35 @@ impl Glasem {
                 self.pending = None;
             }
             match event {
+                Event::Resolved(c) => {
+                    let id = c.id;
+                    if let Some(old) = self.account.chats.iter_mut().find(|x| x.id == id) {
+                        old.peer = c.peer;
+                    } else {
+                        self.account.linked = Some(*c.clone());
+                        self.account.chats.insert(0, *c);
+                    }
+                    self.select(id);
+                }
+                Event::Preview(id, mid, img) => {
+                    self.account.loading.remove(&(id, mid));
+                    if self.account.selected == Some(id) {
+                        if self.account.previews.len() >= 64
+                            && let Some(key) = self
+                                .account
+                                .previews
+                                .keys()
+                                .copied()
+                                .max_by_key(|(_, m)| m.abs_diff(mid))
+                        {
+                            self.account.previews.remove(&key);
+                        }
+                        self.account.previews.insert(
+                            (id, mid),
+                            img.map(|img| ctx.load_texture("preview", img, TextureOptions::LINEAR)),
+                        );
+                    }
+                }
                 Event::Translation(text) => self.account.translation = Some(text),
                 Event::Devices(rows) => self.account.devices = Some(rows),
                 Event::Updated(id, mid, action, row) => {
@@ -527,6 +567,12 @@ impl Glasem {
                     if more {
                         chats.extend(self.account.chats.drain(..).filter(|c| ids.insert(c.id)));
                     }
+                    if let Some(c) = &self.account.linked
+                        && self.account.selected == Some(c.id)
+                        && !chats.iter().any(|x| x.id == c.id)
+                    {
+                        chats.insert(0, c.clone());
+                    }
                     self.account.chats = chats;
                     if let Some(id) = self.account.queued.take() {
                         self.select(id);
@@ -583,6 +629,9 @@ impl Glasem {
                     }
                 }
                 Event::Photo(id, mid, img) => {
+                    if self.account.selected != Some(id) {
+                        continue;
+                    }
                     if self.account.photos.len() >= 16 {
                         self.account.photos.clear();
                     }
@@ -590,6 +639,7 @@ impl Glasem {
                         (id, mid),
                         ctx.load_texture(format!("{id}-{mid}"), img, TextureOptions::LINEAR),
                     );
+                    self.account.viewer = self.account.photos.get(&(id, mid)).cloned();
                 }
             }
         }
@@ -603,6 +653,11 @@ impl Glasem {
             self.error = format!("Ошибка сохранения истории. {e}");
         }
         if self.account.stage == Stage::Chats {
+            if self.pending.is_none()
+                && let Some(name) = self.account.resolve.take()
+            {
+                self.request(Request::Resolve(name));
+            }
             if self.account.more && self.pending.is_none() && self.error.is_empty() {
                 self.account.more = false;
                 self.request(Request::Dialogs(true));
@@ -734,6 +789,17 @@ impl eframe::App for Glasem {
         }
         self.updater.tick(ctx, self.prefs.auto);
         let native = !self.prefs.wallpaper && self.prefs.frost;
+        let reset = ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::B));
+        if reset
+            || ctx.input(|i| {
+                i.events
+                    .iter()
+                    .any(|e| matches!(e, eframe::egui::Event::WindowFocused(true)))
+            })
+        {
+            self.system_blur.restore(frame, reset);
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         self.glass.panels.borrow_mut().clear();
         if ctx.input(|i| i.modifiers.alt && i.pointer.primary_pressed()) {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
@@ -947,6 +1013,9 @@ impl Glasem {
             if self.account.profile.is_none() {
                 self.open_profile(&self.account.chats[0].clone());
             }
+            if let Some(card) = &mut self.account.profile {
+                card.edit = Some(("Алиса".into(), "Ким".into()));
+            }
         } else if n >= 9 {
             self.account.stage = Stage::Login;
         }
@@ -1088,4 +1157,57 @@ fn profile_from_thread_header() {
         });
     }
     assert_eq!(app.account.profile.unwrap().chat.id, 1);
+}
+
+#[test]
+fn click_mention_and_load_visible_thumbnail() {
+    let ctx = Context::default();
+    setup(&ctx);
+    let mut app = test_app();
+    app.demo();
+    app.account.stage = Stage::Chats;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.link.tx = tx;
+    app.account.messages.insert(
+        1,
+        vec![Bubble {
+            id: 31,
+            text: "@televensi".into(),
+            photo: true,
+            ..Default::default()
+        }],
+    );
+    let mut found = None;
+    for step in 0..7 {
+        let mut events = vec![];
+        if let Some(pos) = found {
+            events.push(eframe::egui::Event::PointerMoved(pos));
+            if matches!(step, 4 | 5) {
+                events.push(eframe::egui::Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: step == 4,
+                    modifiers: Default::default(),
+                });
+            }
+        }
+        let out = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200., 822.))),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.workspace(ctx),
+        );
+        for shape in out.shapes {
+            if let Shape::Text(t) = shape.shape
+                && t.galley.text() == "@televensi"
+            {
+                found = Some(t.pos + vec2(12., 8.));
+            }
+        }
+    }
+    assert!(matches!(rx.try_recv(), Ok(Request::Preview(1, 31))));
+    assert!(rx.try_recv().is_err());
+    assert_eq!(app.account.resolve.as_deref(), Some("televensi"));
 }

@@ -1,9 +1,5 @@
 use eframe::egui::*;
-use std::{
-    collections::HashMap,
-    io::{Cursor, Read},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
 fn key(g: &str) -> String {
@@ -14,11 +10,11 @@ fn key(g: &str) -> String {
         .join("-")
 }
 fn candidate(c: char) -> bool {
-    matches!(c as u32,0x1f000..=0x1faff|0x2600..=0x27ff|0x20e3|0xfe0f|0x2b50|0x2b55|0x3030|0x3297|0x3299)
+    matches!(c as u32,0x1f000..=0x1faff|0x2300..=0x27ff|0x2194..=0x21ff|0x2b00..=0x2bff|0x20e3|0xfe0f|0x3030|0x3297|0x3299)
 }
 #[derive(Default)]
 pub struct Emoji {
-    pack: Option<zip::ZipArchive<Cursor<&'static [u8]>>>,
+    pub apple: crate::apple::Source,
     cache: HashMap<String, Option<TextureHandle>>,
 }
 impl Emoji {
@@ -27,31 +23,16 @@ impl Emoji {
             return texture.as_ref().map(TextureHandle::id);
         }
         let key = key(g);
-        let pack = self.pack.get_or_insert_with(|| {
-            zip::ZipArchive::new(Cursor::new(include_bytes!("../emoji.pack").as_slice()))
-                .expect("bundled emoji")
-        });
-        let image = (|| {
-            let mut data = Vec::new();
-            pack.by_name(&key).ok()?.read_to_end(&mut data).ok()?;
-            let img = image::load_from_memory_with_format(&data, image::ImageFormat::WebP)
-                .ok()?
-                .into_rgba8();
-            Some(ctx.load_texture(
-                "emoji",
-                ColorImage::from_rgba_unmultiplied(
-                    [img.width() as usize, img.height() as usize],
-                    &img,
-                ),
-                TextureOptions::LINEAR,
-            ))
-        })();
+        let image = self.apple.sheet.as_ref()?.texture(ctx, &key);
         let id = image.as_ref().map(TextureHandle::id);
         self.cache.insert(g.to_owned(), image);
         id
     }
     // Substitute the rendered glyph quads only. The underlying text and cursor offsets stay intact.
     pub fn paint(&mut self, ctx: &Context) {
+        if self.apple.tick(ctx) {
+            self.cache.clear();
+        }
         if self.cache.len() > 768 {
             self.cache.clear();
         }
@@ -127,10 +108,8 @@ impl Emoji {
     }
 }
 #[test]
-fn sprite_lookup() {
-    let ctx = Context::default();
-    let mut store = Emoji::default();
-    for emoji in ["🔥", "❤️", "👍", "😁", "🍎", "🌙", "👩‍💻"] {
-        assert!(store.fetch(&ctx, emoji).is_some(), "{emoji}");
-    }
+fn sprite_keys() {
+    assert_eq!(key("❤️"), "2764");
+    assert_eq!(key("👩‍💻"), "1f469-200d-1f4bb");
+    assert_eq!(key("👍🏽"), "1f44d-1f3fd");
 }

@@ -198,6 +198,10 @@ impl Air {
         self.corner = corner;
         Ok(())
     }
+    pub fn invalidate(&mut self) {
+        self.refresh = Some(std::time::Instant::now());
+        self.last.clear();
+    }
 }
 
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
