@@ -139,10 +139,94 @@ pub async fn change(client: Client, peer: PeerRef, op: &Change) -> anyhow::Resul
 }
 #[derive(Default)]
 pub struct Details {
+    music: Option<String>,
+    channel: Option<(String, Option<String>)>,
+    gifts: Option<i32>,
+    birthday: Option<String>,
     room: Option<Room>,
     address: String,
     about: String,
     count: Option<i32>,
+}
+fn song(doc: tl::enums::Document) -> Option<String> {
+    let tl::enums::Document::Document(d) = doc else {
+        return None;
+    };
+    let mut filename = None;
+    for attr in d.attributes {
+        match attr {
+            tl::enums::DocumentAttribute::Audio(a) => {
+                if let Some(title) = a.title.filter(|s| !s.is_empty()) {
+                    return Some(if let Some(p) = a.performer.filter(|s| !s.is_empty()) {
+                        format!("{p} — {title}")
+                    } else {
+                        title
+                    });
+                }
+            }
+            tl::enums::DocumentAttribute::Filename(n) => filename = Some(n.file_name),
+            _ => {}
+        }
+    }
+    filename
+}
+pub fn extras(ui: &mut Ui, d: &Details) -> Option<String> {
+    let mut dest = None;
+    let mut field = |symbol: &str, value: &str, sub: &str, url: Option<&String>| {
+        let (r, response) = ui.allocate_exact_size(
+            vec2(ui.available_width(), 54.),
+            if url.is_some() {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        let p = ui.painter_at(r);
+        p.rect_filled(
+            r,
+            13,
+            white(if response.hovered() && url.is_some() {
+                26
+            } else {
+                12
+            }),
+        );
+        glyph(&p, r.left_center() + vec2(23., 0.), symbol, MINT);
+        let mut job = text::LayoutJob::simple_singleline(value.into(), font(15., true), INK);
+        job.wrap = epaint::text::TextWrapping::truncate_at_width((r.width() - 55.).max(40.));
+        let g = ui.fonts_mut(|f| f.layout_job(job));
+        p.galley(r.min + vec2(46., 6.), g, INK);
+        label(
+            &p,
+            r.min + vec2(46., 28.),
+            Align2::LEFT_TOP,
+            sub,
+            13.,
+            false,
+            DIM,
+        );
+        if response.clicked() {
+            dest = url.cloned();
+        }
+    };
+    if let Some(s) = &d.music {
+        field("music", s, "Музыка профиля", None);
+    }
+    if let Some((name, user)) = &d.channel {
+        field("link", name, "Личный канал", user.as_ref());
+    }
+    if let Some(n) = d.gifts.filter(|n| *n > 0) {
+        field(
+            "gift",
+            &format!("Подарки · {n}"),
+            "В профиле Telegram",
+            None,
+        );
+    }
+    if let Some(b) = &d.birthday {
+        field("gift", b, "День рождения", None);
+    }
+    dest
 }
 struct Room {
     call: tl::enums::InputGroupCall,
@@ -209,6 +293,22 @@ pub async fn load(client: Client, peer: PeerRef) -> anyhow::Result<Details> {
                 .await?;
             let tl::enums::UserFull::Full(u) = f.full_user;
             return Ok(Details {
+                music: u.saved_music.and_then(song),
+                gifts: u.stargifts_count,
+                birthday: u.birthday.map(|tl::enums::Birthday::Birthday(b)| {
+                    format!(
+                        "{:02}.{:02}{}",
+                        b.day,
+                        b.month,
+                        b.year.map(|y| format!(".{y}")).unwrap_or_default()
+                    )
+                }),
+                channel: f.chats.into_iter().find_map(|chat| match chat {
+                    tl::enums::Chat::Channel(c) if Some(c.id) == u.personal_channel_id => {
+                        Some((c.title, c.username))
+                    }
+                    _ => None,
+                }),
                 room: None,
                 address: u
                     .business_location
@@ -244,10 +344,12 @@ pub async fn load(client: Client, peer: PeerRef) -> anyhow::Result<Details> {
             room: room(&client, c.call).await,
             about: c.about,
             count: c.participants_count,
+            gifts: c.stargifts_count,
             address: match c.location {
                 Some(tl::enums::ChannelLocation::Location(v)) => v.address,
                 _ => String::new(),
             },
+            ..Default::default()
         },
         _ => Details::default(),
     })
@@ -259,6 +361,10 @@ impl Glasem {
                 room: None,
                 about: "Фотография · путешествия".into(),
                 address: "Санкт-Петербург".into(),
+                music: Some("Sunset.mp3".into()),
+                channel: Some(("Путешествия".into(), None)),
+                gifts: Some(4),
+                birthday: None,
                 count: None,
             }))
         } else if self.link.tx.send(Request::Profile(c.id)).is_err() {
@@ -624,6 +730,7 @@ impl Glasem {
                                     ui.small("Описание недоступно");
                                 }
                                 Some(Some(info)) => {
+if !self.prefs.streamer && let Some(dest)=extras(ui,info){self.account.resolve=Some(dest);open=false;}
                                     if let Some(room)=&info.room{
                                         ui.colored_label(MINT,&room.title);
                                         if let Some(at)=room.scheduled.and_then(|ts|DateTime::from_timestamp(ts.into(),0)){

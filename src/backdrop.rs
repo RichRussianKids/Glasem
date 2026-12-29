@@ -82,9 +82,15 @@ pub fn raw_accent(hwnd: HWND, enabled: bool) -> bool {
 pub struct Effect {
     air: Option<crate::air::Air>,
     failed: bool,
+    compat: bool,
     legacy: Legacy,
 }
 impl Effect {
+    pub fn set_compat(&mut self, enabled: bool) -> bool {
+        let changed = self.compat != enabled;
+        self.compat = enabled;
+        changed
+    }
     pub fn restore(&mut self, frame: &eframe::Frame, rebuild: bool) {
         if rebuild || self.failed {
             self.legacy.sync(frame, false);
@@ -102,7 +108,7 @@ impl Effect {
         corner: f32,
         scale: f32,
     ) -> bool {
-        if !self.failed {
+        if !self.failed && !self.compat {
             let res = (|| -> windows::core::Result<()> {
                 if self.air.is_none() {
                     accent(frame, false);
@@ -125,6 +131,6 @@ impl Effect {
         self.legacy.sync(frame, radius > 0)
     }
     pub fn fallback(&self) -> bool {
-        self.failed
+        self.failed || self.compat
     }
 }

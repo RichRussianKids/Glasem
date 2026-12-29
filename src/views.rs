@@ -281,7 +281,7 @@ impl Glasem {
                     save|=ui.add(Slider::new(&mut self.prefs.message_radius,0..=22).text("Углы сообщений")).changed();
                     save|=ui.add(Slider::new(&mut self.prefs.avatar_radius,0..=22).text("Углы аватаров")).changed();
                     save|=ui.checkbox(&mut self.prefs.frost,"Размытие").changed();
-                    if !self.prefs.wallpaper{ui.weak("Восстановить стекло  ·  Ctrl + Shift + B");}
+                    if !self.prefs.wallpaper{save|=ui.checkbox(&mut self.prefs.system_acrylic,"Системный Acrylic").changed();ui.weak("Сменить режим стекла  ·  Ctrl + Shift + B");}
                     ui.horizontal(|ui|{
                         save|=ui.selectable_value(&mut self.prefs.wallpaper,false,"Живой фон").changed();
                         save|=ui.selectable_value(&mut self.prefs.wallpaper,true,"Статичные обои").changed();
@@ -289,7 +289,7 @@ impl Glasem {
                     if !self.prefs.wallpaper&&self.prefs.frost&&!self.acrylic{ui.small("Windows не включила размытие. Проверьте эффекты прозрачности.");}
                     if self.prefs.wallpaper||!self.system_blur.fallback(){
                         save|=ui.add_enabled(self.prefs.frost,Slider::new(&mut self.prefs.blur,1..=48).suffix(" px").text("Сила размытия")).changed();
-                    }else{ui.small("Air недоступен. Используется системный Acrylic с фиксированным радиусом.");}
+                    }else{ui.small("Используется системный Acrylic с фиксированным радиусом.");}
                     ui.horizontal(|ui|{
                         save|=ui.color_edit_button_srgb(&mut self.prefs.color).changed();
                         save|=ui.add(Slider::new(&mut self.prefs.tint,0..=80).suffix("%").text("Tint")).changed();
@@ -452,7 +452,7 @@ impl Glasem {
                     }
                 }
                 }
-                if self.tab!=3 && ui.button("Готово").clicked(){self.open_settings(3);}
+                if self.tab!=3 && ui.add_sized([ui.available_width(),38.],Button::new(RichText::new("Готово").color(MINT)).corner_radius(14).fill(tint(72,196,171,32))).clicked(){self.open_settings(3);}
             });
         self.settings &= open;
         if save {

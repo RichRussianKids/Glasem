@@ -325,7 +325,7 @@ pub async fn load(
     Ok(out)
 }
 
-fn filesize(n: usize) -> String {
+pub fn filesize(n: usize) -> String {
     let mut size = n as f64;
     let mut unit = "Б";
     for u in ["КБ", "МБ", "ГБ"] {

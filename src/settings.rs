@@ -26,6 +26,14 @@ impl Glasem {
             .map(|c| c.display_name.as_str())
             .filter(|s| !s.is_empty())
             .unwrap_or("Glasem");
+        let visible_name=name.trim_matches(|c:char| c.is_whitespace()||matches!(c as u32,0xad|0x115f|0x1160|0x180e|0x200b..=0x200f|0x202a..=0x202e|0x2060..=0x206f|0x2800|0x3164|0xfeff|0xffa0));
+        let display = ui.fonts_mut(|f| {
+            visible_name
+                .chars()
+                .filter(|&ch| f.has_glyph(&font(21., true), ch))
+                .collect::<String>()
+        });
+        let name = display.trim();
         let subtitle = me
             .map(|c| {
                 if c.username.is_empty() {
@@ -43,7 +51,9 @@ impl Glasem {
                 } else {
                     gem(ui.painter(), r.center(), 28.);
                 }
-                ui.label(RichText::new(name).strong().size(21.));
+                if !name.is_empty() {
+                    ui.label(RichText::new(name).strong().size(21.));
+                }
                 ui.colored_label(DIM, subtitle);
             });
         } else {
@@ -76,6 +86,13 @@ impl Glasem {
         match self.tab {
             3 => {
                 self.identity(ui, true);
+                if !self.prefs.streamer
+                    && let Some(info) = &self.account.identity
+                    && let Some(dest) = profile::extras(ui, info)
+                {
+                    self.account.resolve = Some(dest);
+                    self.settings = false;
+                }
                 ui.add_space(6.);
                 ui.add(
                     TextEdit::singleline(&mut self.account.settings_search)
@@ -227,16 +244,43 @@ impl Glasem {
                 }
             }
             8 => {
-                if ui
-                    .checkbox(&mut self.prefs.incoming_calls, "Принимать личные звонки")
-                    .changed()
-                {
+                let (r, hit) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::click());
+                let p = ui.painter();
+                p.rect_filled(r, 14, white(14));
+                label(
+                    p,
+                    r.left_center() + vec2(13., 0.),
+                    Align2::LEFT_CENTER,
+                    "Принимать личные звонки",
+                    14.,
+                    true,
+                    INK,
+                );
+                let track =
+                    Rect::from_center_size(r.right_center() - vec2(34., 0.), vec2(42., 24.));
+                let on = self.prefs.incoming_calls;
+                let t = ui.ctx().animate_bool_with_time(hit.id, on, 0.16);
+                p.rect_filled(track, 12, if on { MINT } else { white(45) });
+                p.circle_filled(
+                    track.center() + vec2(t * 18. - 9., 0.),
+                    9.,
+                    if on { DEEP } else { INK },
+                );
+                if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    self.prefs.incoming_calls = !on;
                     self.voice_command(calls::Command::Incoming(self.prefs.incoming_calls));
                     *save = true;
                 }
                 ui.label("Микрофон и динамики Windows по умолчанию");
                 ui.weak("Камера №1 · включается вручную в видеозвонке. При прямой связи собеседник может узнать ваш IP-адрес.");
-                if ui.button("Звонки").clicked() {
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 38.],
+                        Button::new("История звонков").corner_radius(14),
+                    )
+                    .clicked()
+                {
                     self.open_settings(5);
                 }
             }

@@ -71,16 +71,6 @@ impl Surface {
         }
     }
     fn present(&mut self, hwnd: HWND, gl: &glow::Context) {
-        let size = SIZE {
-            cx: self.width,
-            cy: self.height,
-        };
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            SourceConstantAlpha: 255,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-            BlendFlags: 0,
-        };
         // SAFETY: the tightly packed 32-bit bitmap is selected into this private DC.
         // Read only the client framebuffer, never other windows or the screen.
         unsafe {
@@ -100,6 +90,34 @@ impl Surface {
                 glow::UNSIGNED_BYTE,
                 glow::PixelPackData::Slice(Some(bytes)),
             );
+            if SetWindowSubclass(hwnd, after_swap, 2, 0) == 0
+                || PostMessageW(hwnd, SUBMIT, 0, 0) == 0
+            {
+                self.submit(hwnd);
+            }
+        }
+    }
+    unsafe fn submit(&self, hwnd: HWND) {
+        let size = SIZE {
+            cx: self.width,
+            cy: self.height,
+        };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+            BlendFlags: 0,
+        };
+
+        unsafe {
+            let mut client = RECT::default();
+            if IsIconic(hwnd) != 0
+                || GetClientRect(hwnd, &mut client) == 0
+                || client.right != self.width
+                || client.bottom != self.height
+            {
+                return;
+            }
             let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
             if style & WS_EX_LAYERED as i32 == 0 {
                 SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED as i32);
@@ -129,6 +147,116 @@ impl Surface {
     }
 }
 thread_local! {static SURFACE:RefCell<Option<Surface>>=const{RefCell::new(None)};}
+const SUBMIT: u32 = WM_APP + 0x3f1;
+type Handler = unsafe extern "system" fn(HWND, u32, usize, isize, usize, usize) -> isize;
+#[link(name = "comctl32")]
+unsafe extern "system" {
+    fn SetWindowSubclass(h: HWND, handler: Handler, id: usize, data: usize) -> i32;
+    fn RemoveWindowSubclass(h: HWND, handler: Handler, id: usize) -> i32;
+    fn DefSubclassProc(h: HWND, msg: u32, w: usize, l: isize) -> isize;
+}
+// A driver buffer swap can overwrite the layered surface. Publish on the UI
+// thread once GL has returned to the native message loop.
+unsafe extern "system" fn after_swap(
+    h: HWND,
+    msg: u32,
+    w: usize,
+    l: isize,
+    _: usize,
+    _: usize,
+) -> isize {
+    unsafe {
+        if msg == SUBMIT {
+            let _ = SURFACE.try_with(|s| {
+                if let Ok(current) = s.try_borrow()
+                    && let Some(bitmap) = current.as_ref()
+                {
+                    bitmap.submit(h);
+                }
+            });
+            return 0;
+        }
+        if msg == WM_NCDESTROY {
+            RemoveWindowSubclass(h, after_swap, 2);
+        }
+        DefSubclassProc(h, msg, w, l)
+    }
+}
+pub fn reset(frame: &eframe::Frame) {
+    if let Ok(handle) = frame.window_handle()
+        && let RawWindowHandle::Win32(win) = handle.as_raw()
+    {
+        let h = win.hwnd.get() as HWND;
+        SURFACE.with_borrow_mut(|s| *s = None);
+        unsafe {
+            let style = GetWindowLongW(h, GWL_EXSTYLE);
+            SetWindowLongW(h, GWL_EXSTYLE, style & !(WS_EX_LAYERED as i32));
+            SetWindowLongW(h, GWL_EXSTYLE, style | WS_EX_LAYERED as i32);
+        }
+    }
+}
+
+// Keep alpha independent of the window pixel format negotiated by the driver.
+struct Target {
+    fb: glow::Framebuffer,
+    rb: glow::Renderbuffer,
+    size: [i32; 2],
+}
+thread_local! {static TARGET:RefCell<Option<Target>>=const{RefCell::new(None)};}
+pub fn begin(ctx: &Context) {
+    let cb = eframe::egui_glow::CallbackFn::new(|info, painter| {
+        let gl = painter.gl();
+        let size = info.screen_size_px.map(|v| v as i32);
+        let [w, h] = size;
+        if w < 1 || h < 1 || w as i64 * h as i64 > 33_554_432 {
+            return;
+        }
+        TARGET.with_borrow_mut(|slot| unsafe {
+            if slot.as_ref().is_some_and(|t| t.size != size)
+                && let Some(t) = slot.take()
+            {
+                gl.delete_framebuffer(t.fb);
+                gl.delete_renderbuffer(t.rb);
+            }
+            if slot.is_none() {
+                let Ok(fb) = gl.create_framebuffer() else {
+                    return;
+                };
+                let Ok(rb) = gl.create_renderbuffer() else {
+                    gl.delete_framebuffer(fb);
+                    return;
+                };
+                gl.bind_renderbuffer(glow::RENDERBUFFER, Some(rb));
+                gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, w, h);
+                gl.bind_renderbuffer(glow::RENDERBUFFER, None);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fb));
+                gl.framebuffer_renderbuffer(
+                    glow::FRAMEBUFFER,
+                    glow::COLOR_ATTACHMENT0,
+                    glow::RENDERBUFFER,
+                    Some(rb),
+                );
+                if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, painter.intermediate_fbo());
+                    gl.delete_framebuffer(fb);
+                    gl.delete_renderbuffer(rb);
+                    return;
+                }
+                *slot = Some(Target { fb, rb, size });
+            }
+            if let Some(t) = slot {
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.fb));
+                gl.disable(glow::SCISSOR_TEST);
+                gl.clear_color(0., 0., 0., 0.);
+                gl.clear(glow::COLOR_BUFFER_BIT);
+            }
+        });
+    });
+    ctx.layer_painter(LayerId::background()).add(PaintCallback {
+        rect: ctx.content_rect(),
+        callback: Arc::new(cb),
+    });
+}
 pub fn schedule(ctx: &Context, frame: &eframe::Frame, rect: Rect) {
     let Ok(handle) = frame.window_handle() else {
         return;
@@ -141,6 +269,30 @@ pub fn schedule(ctx: &Context, frame: &eframe::Frame, rect: Rect) {
     let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
         let [w, h] = info.screen_size_px.map(|s| s as i32);
         let hwnd = window as HWND;
+        let gl = painter.gl();
+        let original = painter.intermediate_fbo();
+        let bound =
+            TARGET.with_borrow(|slot| slot.as_ref().filter(|t| t.size == [w, h]).map(|t| t.fb));
+        if let Some(fb) = bound {
+            unsafe {
+                gl.disable(glow::SCISSOR_TEST);
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fb));
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, original);
+                gl.blit_framebuffer(
+                    0,
+                    0,
+                    w,
+                    h,
+                    0,
+                    0,
+                    w,
+                    h,
+                    glow::COLOR_BUFFER_BIT,
+                    glow::NEAREST,
+                );
+                gl.bind_framebuffer(glow::FRAMEBUFFER, original);
+            }
+        }
         if w <= 0
             || h <= 0
             || i64::from(w) * i64::from(h) > 33_554_432
@@ -162,7 +314,13 @@ pub fn schedule(ctx: &Context, frame: &eframe::Frame, rect: Rect) {
                 *slot = Surface::new(w, h);
             }
             if let Some(s) = slot {
-                s.present(hwnd, painter.gl());
+                unsafe {
+                    if let Some(fb) = bound {
+                        gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fb));
+                    }
+                    s.present(hwnd, gl);
+                    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, original);
+                }
             }
         });
     });

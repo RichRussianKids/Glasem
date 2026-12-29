@@ -40,6 +40,8 @@ use std::{
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub enum Request {
+    ReactionIcon(i64, Box<grammers_client::media::PhotoSize>),
+    Custom(String),
     Devices,
     Play(i64, i32, String),
     MessageAction(i64, i32, Action),
@@ -66,6 +68,11 @@ pub enum Request {
     SavedCounts(i64),
 }
 pub enum Event {
+    ReactionIcon(i64, Option<egui::ColorImage>),
+    Identity(Box<crate::profile::Details>),
+    Picker(crate::reactions::Catalog),
+    Custom(String, Vec<crate::reactions::Item>),
+    DownloadFailed(String),
     Translation(String),
     Devices(Vec<(String, String)>),
     Audio(crate::gallery::Track, String),
@@ -107,7 +114,7 @@ pub struct Link {
 pub enum Action {
     Forward(i64),
     Translate(&'static str),
-    Reaction(Option<&'static str>),
+    Reaction(Option<tl::enums::Reaction>),
     Pin(bool),
     Save,
 }
@@ -188,7 +195,58 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
                     }));
                     continue;
                 }
-                if let Request::Profile(id) = request {
+                while worker.jobs.try_join_next().is_some(){}
+if let Request::ReactionIcon(id,thumb)=request{
+let client=worker.client();let events=events.clone();let ctx=ctx.clone();
+worker.jobs.spawn(async move{
+let img=if let Ok(c)=client{tokio::time::timeout(Duration::from_secs(8),thumbnail(c,vec![*thumb])).await.ok().and_then(Result::ok)}else{None};
+let _=events.send(Event::ReactionIcon(id,img));ctx.request_repaint();});
+continue;
+}
+if let Request::Custom(q)=request {
+let client=worker.client();let events=events.clone();let ctx=ctx.clone();
+worker.jobs.spawn(async move{let items=if let Ok(c)=client{crate::reactions::search(&c,&q).await}else{vec![]};let _=events.send(Event::Custom(q,items));ctx.request_repaint();});
+continue;
+}
+if let Request::Download(id,mid,path)=request {
+let target=(worker.client(),worker.peer(id));let events=events.clone();let ctx=ctx.clone();
+worker.jobs.spawn(async move{let result=tokio::time::timeout(Duration::from_secs(7200),async {let (client,peer)=target;let client=client?;
+                let rows = client.get_messages_by_id(peer?, &[mid]).await?;
+                let m = rows
+                    .first()
+                    .and_then(Option::as_ref)
+                    .context("Сообщение недоступно")?;
+                ensure!(
+                    matches!(&m.raw,tl::enums::Message::Message(v) if !v.noforwards && v.ttl_period.is_none()),
+                    "Сохранение недоступно"
+                );
+                let media = m.media().context("Нет вложения")?;
+                ensure!(
+                    media.size().is_some_and(|s| s <= 4usize << 30),
+                    "Размер файла неизвестен или превышает 4 ГБ"
+                );
+                ensure!(!path.exists(), "Выберите новое имя файла");
+                let mut stream = client.iter_download(&media);
+                let temp =
+                    tempfile::NamedTempFile::new_in(path.parent().context("Выберите папку")?)?;
+                let mut file = tokio::fs::File::from_std(temp.reopen()?);
+                use tokio::io::AsyncWriteExt;
+                let mut n = 0usize;
+                while let Some(bytes) = stream.next().await? {
+                    n += bytes.len();
+                    ensure!(n <= 4usize << 30, "Файл слишком большой");
+                    file.write_all(&bytes).await?;
+                }
+                file.flush().await?;
+                drop(file);
+                ensure!(media.size() == Some(n), "Загрузка прервалась");
+                temp.persist_noclobber(path)?;
+                Ok::<_,anyhow::Error>(Event::Downloaded)
+            }).await;
+let _=events.send(match result{Ok(Ok(v))=>v,Ok(Err(e))=>Event::DownloadFailed(e.to_string()),Err(_)=>Event::DownloadFailed("Истекло время загрузки".into())});ctx.request_repaint();});
+continue;
+}
+if let Request::Profile(id) = request {
                     if let Some(task) = worker.profile_task.take() {
                         task.abort();
                     }
@@ -232,9 +290,9 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
                 }
                 let wait = if matches!(
                     request,
-                    Request::Download(..) | Request::Send(_, Draft { file: Some(_), .. }, _, _)
+                    Request::Send(_, Draft { file: Some(_), .. }, _, _)
                 ) {
-                    300
+                    7200
                 } else {
                     35
                 };
@@ -274,6 +332,7 @@ struct Worker {
     filter_time: Option<std::time::Instant>,
     avatar_tx: Option<UnboundedSender<(i64, Peer)>>,
     profile_task: Option<tokio::task::JoinHandle<()>>,
+    jobs: tokio::task::JoinSet<()>,
     avatar_task: Option<tokio::task::JoinHandle<()>>,
     avatars: std::collections::HashSet<i64>,
     qr: Option<i32>,
@@ -360,6 +419,29 @@ impl Worker {
         let sender = events.clone();
         let repaint = ctx.clone();
         let downloader = self.client.clone().unwrap();
+        let client = downloader.clone();
+        let notify = events.clone();
+        let ui = ctx.clone();
+        self.jobs.spawn(async move {
+            if let Ok(me) = client.get_me().await {
+                let premium = matches!(&me.raw,tl::enums::User::User(u) if u.premium);
+                let details = async {
+                    if let Ok(Some(peer)) = me.to_ref().await
+                        && let Ok(info) = crate::profile::load(client.clone(), peer).await
+                    {
+                        let _ = notify.send(Event::Identity(Box::new(info)));
+                        ui.request_repaint();
+                    }
+                };
+                let catalog = async {
+                    let _ = notify.send(Event::Picker(
+                        crate::reactions::load(&client, premium).await,
+                    ));
+                    ui.request_repaint();
+                };
+                tokio::join!(details, catalog);
+            }
+        });
         self.avatar_task = Some(tokio::spawn(async move {
             while let Some((id, peer)) = rx.recv().await {
                 if let Ok(Ok(img)) =
@@ -576,7 +658,32 @@ impl Worker {
                         return Ok(Event::Translation(value.text));
                     }
                     Action::Reaction(Some(emoji)) => {
-                        client.send_reactions(peer, mid, *emoji).await?
+                        let messages = client.get_messages_by_id(peer, &[mid]).await?;
+                        let m = messages
+                            .first()
+                            .and_then(Option::as_ref)
+                            .context("Сообщение недоступно")?;
+                        let counts = match &m.raw {
+                            tl::enums::Message::Message(raw) => raw
+                                .reactions
+                                .as_ref()
+                                .map(|tl::enums::MessageReactions::Reactions(v)| {
+                                    v.results.as_slice()
+                                })
+                                .unwrap_or_default(),
+                            _ => &[][..],
+                        };
+                        let premium = counts
+                            .iter()
+                            .any(|tl::enums::ReactionCount::Count(c)| c.chosen_order.is_some())
+                            && matches!(client.get_me().await?.raw,tl::enums::User::User(u) if u.premium);
+                        client
+                            .send_reactions(
+                                peer,
+                                mid,
+                                crate::reactions::toggle(counts, emoji, premium),
+                            )
+                            .await?
                     }
                     Action::Reaction(None) => {
                         client
@@ -882,39 +989,8 @@ impl Worker {
                     tokio::task::spawn_blocking(move || crate::gallery::track(data)).await??;
                 Ok(Event::Audio(track, title))
             }
-            Request::Download(id, mid, path) => {
-                let client = self.client()?;
-                let rows = client.get_messages_by_id(self.peer(id)?, &[mid]).await?;
-                let m = rows
-                    .first()
-                    .and_then(Option::as_ref)
-                    .context("Сообщение недоступно")?;
-                ensure!(
-                    matches!(&m.raw,tl::enums::Message::Message(v) if !v.noforwards && v.ttl_period.is_none()),
-                    "Сохранение недоступно"
-                );
-                let media = m.media().context("Нет вложения")?;
-                ensure!(
-                    media.size().is_some_and(|s| s <= 256 * 1024 * 1024),
-                    "Размер файла неизвестен или превышает 256 МБ"
-                );
-                ensure!(!path.exists(), "Выберите новое имя файла");
-                let mut stream = client.iter_download(&media);
-                let temp =
-                    tempfile::NamedTempFile::new_in(path.parent().context("Выберите папку")?)?;
-                let mut file = tokio::fs::File::from_std(temp.reopen()?);
-                use tokio::io::AsyncWriteExt;
-                let mut n = 0usize;
-                while let Some(bytes) = stream.next().await? {
-                    n += bytes.len();
-                    ensure!(n <= 256 * 1024 * 1024, "Файл слишком большой");
-                    file.write_all(&bytes).await?;
-                }
-                file.flush().await?;
-                drop(file);
-                ensure!(media.size() == Some(n), "Загрузка прервалась");
-                temp.persist_noclobber(path)?;
-                Ok(Event::Downloaded)
+            Request::Download(..) | Request::Custom(_) | Request::ReactionIcon(..) => {
+                unreachable!()
             }
             Request::Photo(id, mid) => {
                 let client = self.client()?;
@@ -982,6 +1058,12 @@ async fn preview(client: Client, peer: PeerRef, mid: i32) -> Result<egui::ColorI
         Some(Media::Document(d)) if !d.is_spoiler() && d.raw.ttl_seconds.is_none() => d.thumbs(),
         _ => bail!("Скрытое фото"),
     };
+    thumbnail(client, sizes).await
+}
+async fn thumbnail(
+    client: Client,
+    sizes: Vec<grammers_client::media::PhotoSize>,
+) -> Result<egui::ColorImage> {
     let thumb = sizes
         .iter()
         .filter(|s| (1..=384 * 1024).contains(&s.size()))
@@ -1161,8 +1243,16 @@ fn bubble(m: &Message) -> Bubble {
         .into()
     };
     Bubble {
+        album: match &m.raw {
+            tl::enums::Message::Message(v) => v.grouped_id,
+            _ => None,
+        },
+        bytes: match m.media() {
+            Some(Media::Document(d)) => d.size(),
+            _ => None,
+        },
         filename: if let Some(Media::Document(d)) = m.media() {
-            d.name().map(str::to_owned)
+            Some(d.name().unwrap_or("Вложение").to_owned())
         } else {
             None
         },

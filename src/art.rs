@@ -25,6 +25,8 @@ pub fn setup(ctx: &Context) {
         ("bold", "seguisb.ttf"),
         ("symbols", "seguisym.ttf"),
         ("emoji", "seguiemj.ttf"),
+        ("cjk", "msyh.ttc"),
+        ("jp", "YuGothR.ttc"),
     ] {
         if let Ok(bytes) = std::fs::read(dir.join(file)) {
             fonts
@@ -33,7 +35,7 @@ pub fn setup(ctx: &Context) {
         }
     }
     let mut regular = fonts.families[&FontFamily::Proportional].clone();
-    for name in ["emoji", "symbols"] {
+    for name in ["emoji", "symbols", "cjk", "jp"] {
         if fonts.font_data.contains_key(name) {
             regular.push(name.into());
         }
@@ -57,11 +59,25 @@ pub fn setup(ctx: &Context) {
     v.hyperlink_color = MINT;
     v.window_fill = Color32::from_rgb(35, 38, 43);
     v.popup_shadow = Shadow::NONE;
+    for (state, alpha) in [
+        (&mut v.widgets.inactive, 18),
+        (&mut v.widgets.hovered, 34),
+        (&mut v.widgets.active, 48),
+        (&mut v.widgets.open, 38),
+    ] {
+        state.corner_radius = CornerRadius::same(11);
+        state.bg_stroke = Stroke::NONE;
+        state.weak_bg_fill = white(alpha);
+        state.bg_fill = white(alpha + 6);
+    }
+    v.extreme_bg_color = tint(6, 12, 22, 148);
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
         s.text_styles
             .insert(TextStyle::Body, FontId::proportional(15.));
         s.text_styles.insert(TextStyle::Button, font(14., true));
+        s.spacing.button_padding = vec2(12., 7.);
+        s.spacing.interact_size.y = 30.;
         s.spacing.item_spacing = vec2(8., 6.);
     });
 }
@@ -319,6 +335,24 @@ pub fn glyph(p: &Painter, c: Pos2, kind: &str, col: Color32) {
             rect(-4., -10., 8., 13., 4);
             arc(0., std::f32::consts::PI, 7.);
             line(0., 7., 0., 10.);
+        }
+        "gift" => {
+            p.rect_stroke(
+                Rect::from_center_size(c + vec2(0., 3.), vec2(15., 11.)),
+                2,
+                stroke,
+                StrokeKind::Inside,
+            );
+            p.rect_stroke(
+                Rect::from_center_size(c - vec2(0., 3.), vec2(18., 5.)),
+                1,
+                stroke,
+                StrokeKind::Inside,
+            );
+            for x in [-3., 3.] {
+                p.circle_stroke(c + vec2(x, -7.), 2.5, stroke);
+            }
+            line(0., -5., 0., 8.);
         }
         "music" => {
             arc(std::f32::consts::PI, std::f32::consts::TAU, 8.);

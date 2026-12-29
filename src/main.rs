@@ -3,6 +3,7 @@ mod air;
 mod apple;
 mod archive;
 mod art;
+mod attachments;
 mod backdrop;
 mod calls;
 mod emoji;
@@ -15,6 +16,7 @@ mod model;
 mod network;
 mod present;
 mod profile;
+mod reactions;
 mod settings;
 mod storage;
 mod thread;
@@ -92,6 +94,8 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    identity: Option<Box<profile::Details>>,
+    picker: reactions::Picker,
     previews: HashMap<(i64, i32), Option<TextureHandle>>,
     loading: std::collections::HashSet<(i64, i32)>,
     viewer: Option<viewer::Viewer>,
@@ -232,6 +236,10 @@ impl Glasem {
         }
         self.error.clear();
         // Keep only the chat and operation metadata while a request is running.
+        if matches!(req, Request::Download(..)) {
+            let _ = self.link.tx.send(req);
+            return;
+        }
         let tag = match &req {
             Request::Send(id, ..) => Request::Send(*id, Draft::default(), false, false),
             Request::History(id, b, r) => Request::History(*id, *b, *r),
@@ -300,6 +308,12 @@ impl Glasem {
                     | Event::Status(_)
                     | Event::Presence(..)
                     | Event::Profile(..)
+                    | Event::Identity(_)
+                    | Event::Picker(_)
+                    | Event::Custom(..)
+                    | Event::Downloaded
+                    | Event::DownloadFailed(_)
+                    | Event::ReactionIcon(..)
                     | Event::Gallery(..)
             ) {
                 self.pending = None;
@@ -378,7 +392,27 @@ impl Glasem {
                             "Не удалось воспроизвести запись. Проверьте формат и устройство.".into()
                     }
                 },
+                Event::Identity(info) => self.account.identity = Some(info),
+                Event::Picker(c) => self.account.picker.catalog = c,
+                Event::Custom(q, v) => {
+                    if self.account.picker.matches(&q) {
+                        self.account.picker.found = v;
+                    }
+                }
+                Event::ReactionIcon(id, img) => {
+                    let p = &mut self.account.picker;
+                    p.loading.remove(&id);
+                    if p.icons.len() >= 512 {
+                        p.icons.clear();
+                    }
+                    p.icons.insert(
+                        id,
+                        img.map(|i| ctx.load_texture("reaction", i, TextureOptions::LINEAR)),
+                    );
+                }
+                Event::DownloadFailed(e) => self.error = e,
                 Event::Downloaded => {
+                    self.error = "Файл сохранён".into();
                     if let Some(c) = self.account.profile.as_mut() {
                         c.saved = true;
                     }
@@ -799,6 +833,7 @@ impl eframe::App for Glasem {
         }
     }
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        present::begin(ctx);
         self.update_network(ctx);
         #[cfg(feature = "preview")]
         if matches!(self.account.stage, Stage::Demo | Stage::Login) {
@@ -821,7 +856,27 @@ impl eframe::App for Glasem {
             self.account.find = Some(String::new());
             ctx.memory_mut(|m| m.request_focus(Id::new("thread-find")));
         }
-        let reset = ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::B));
+        let manual=ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::B)||i.events.iter().any(|e|matches!(e,eframe::egui::Event::Key{physical_key:Some(Key::B),pressed:true,repeat:false,modifiers,..} if modifiers.ctrl && modifiers.shift)));
+        let key = Id::new("layer-ready");
+        let start = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(key, Instant::now));
+        let startup = Id::new("layer-initialized");
+        if manual && !self.prefs.wallpaper {
+            self.prefs.system_acrylic = !self.prefs.system_acrylic;
+            self.save_prefs();
+        }
+        let mut reset = self.system_blur.set_compat(self.prefs.system_acrylic) || manual;
+        if ctx.data(|d| d.get_temp::<bool>(startup)).is_none() {
+            if start.elapsed() >= Duration::from_millis(850) {
+                ctx.data_mut(|d| d.insert_temp(startup, true));
+                reset = true;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(150));
+            }
+        }
+        if reset {
+            present::reset(frame);
+        }
+
         if reset
             || ctx.input(|i| {
                 i.events
@@ -1032,18 +1087,51 @@ impl Glasem {
                 self.account.profile = None;
                 self.account.selected = Some(8);
                 self.account.chats[7].post_messages = true;
+                for (mid, color) in [
+                    (1, [63, 130, 148]),
+                    (3, [175, 106, 82]),
+                    (4, [100, 85, 144]),
+                ] {
+                    self.account.photos.entry((8, mid)).or_insert_with(|| {
+                        ctx.load_texture(
+                            "sample",
+                            ColorImage::filled(
+                                [80, 60],
+                                Color32::from_rgb(color[0], color[1], color[2]),
+                            ),
+                            TextureOptions::LINEAR,
+                        )
+                    });
+                }
                 self.account.messages.insert(
                     8,
                     vec![
                         Bubble {
                             id: 1,
+                            album: Some(1),
                             photo: true,
                             day: "Сегодня".into(),
                             time: "11:12".into(),
                             ..Default::default()
                         },
                         Bubble {
+                            id: 3,
+                            album: Some(1),
+                            photo: true,
+                            day: "Сегодня".into(),
+                            ..Default::default()
+                        },
+                        Bubble {
+                            id: 4,
+                            album: Some(1),
+                            photo: true,
+                            day: "Сегодня".into(),
+                            ..Default::default()
+                        },
+                        Bubble {
                             id: 2,
+                            filename: Some("IMG_0321.PNG".into()),
+                            bytes: Some(2138000),
                             photo: true,
                             own: true,
                             day: "Сегодня".into(),

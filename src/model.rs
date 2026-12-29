@@ -58,6 +58,7 @@ pub struct Settings {
     pub frost: bool,
     #[serde(rename = "static_wallpaper")]
     pub wallpaper: bool,
+    pub system_acrylic: bool,
     pub color: [u8; 3],
     pub tint: u8,
     pub auto: bool,
@@ -97,6 +98,7 @@ impl Default for Settings {
             blur: 14,
             frost: true,
             wallpaper: false,
+            system_acrylic: false,
             color: [36, 72, 105],
             tint: 4,
             auto: false,
@@ -177,6 +179,10 @@ fn channel_permissions_and_alignment() {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Bubble {
+    #[serde(skip)]
+    pub album: Option<i64>,
+    #[serde(skip)]
+    pub bytes: Option<usize>,
     #[serde(skip)]
     pub filename: Option<String>,
     #[serde(skip)]

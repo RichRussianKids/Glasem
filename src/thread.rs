@@ -220,6 +220,7 @@ impl Glasem {
         let query = self.account.find.clone().unwrap_or_default().to_lowercase();
         let demo = self.account.stage == Stage::Demo;
         let mut photo = None;
+        let mut download = None;
         let mut destination = None;
 
         let mut earlier = None;
@@ -268,11 +269,12 @@ impl Glasem {
                                 )
                         };
                         let mut day = "";
-                        for m in rows.iter().filter(|m| {
+                        for group in attachments::groups(rows.iter().filter(|m| {
                             visible(m)
                                 && (query.is_empty() || m.text.to_lowercase().contains(&query))
-                        }) {
-                            if day != m.day {
+                        })) {
+let m=*group.iter().find(|m|!m.text.is_empty()&&m.text!="Фотография").unwrap_or(&group[0]);
+if day != m.day {
                                 day = &m.day;
                                 let (band, _) = ui.allocate_exact_size(
                                     vec2(ui.available_width(), 24.),
@@ -312,7 +314,7 @@ impl Glasem {
                                     tint(5, 11, 20, 121)
                                 };
                                 let mut hovered_link=None;
-                                let mut hovered_photo=false;
+                                let mut hovered_photo=false;let mut hovered_mid=m.id;let mut hovered_file=false;
                                 let body = Frame::NONE
                                     .fill(fill)
                                     .corner_radius(self.prefs.message_radius)
@@ -356,7 +358,8 @@ impl Glasem {
                                                         .color(MINT),
                                                     );
                                                 }
-                                                if m.photo {
+                                                let mut lookup=|mid:i32,visible:bool|{let key=(id,mid);let cached=self.account.previews.get(&key);if visible&&!demo&&cached.is_none()&&self.account.loading.len()<3&&self.account.loading.insert(key){let _=self.link.tx.send(Request::Preview(id,mid));}self.account.photos.get(&key).or_else(||cached.and_then(Option::as_ref)).cloned()};
+if group.len()>1{if let Some(mid)=attachments::album(ui,width,&group,&mut lookup){hovered_photo=true;hovered_mid=mid;}}else if m.filename.is_some(){(hovered_photo,hovered_file)=attachments::file(ui,m,width,&mut lookup);}else if m.photo {
                                                     if demo {
                                                         landscape(ui, width.min(300.));
                                                     } else {
@@ -408,9 +411,14 @@ impl Glasem {
                                                     }
                                                 }
                                                 if !m.text.is_empty()
-                                                    && !(m.photo && m.text == "Фотография")
+                                                    && !(m.photo && m.text == "Фотография") && !(m.filename.is_some() && m.text=="Файл")
                                                 {
-                                                    hovered_link=links::message(ui,&self.prefs.display(&m.text),self.prefs.size);
+                                                    for caption in &group {
+    if !caption.text.is_empty() && !(caption.photo && caption.text=="Фотография")
+        && let Some(link)=links::message(ui,&self.prefs.display(&caption.text),self.prefs.size){
+        hovered_link=Some(link);
+    }
+}
                                                 }
                                                 if !m.deleted
                                                     && !m.reactions.is_empty()
@@ -465,8 +473,7 @@ impl Glasem {
                                     Sense::click(),
                                 );
                                 if bubble_response.clicked() {
-                                    if hovered_photo {
-                                        photo=Some(m.id);
+                                    if hovered_file{download=Some((m.id,m.filename.clone().unwrap_or_default()));}else if hovered_photo{photo=Some(hovered_mid);
                                     } else if hovered_link.is_some() {
                                         destination = hovered_link;
                                     }
@@ -493,17 +500,17 @@ impl Glasem {
                                                                 .add_enabled(
                                                                     self.pending.is_none(),
                                                                     Button::new(RichText::new(emoji).size(23.))
-                                                                        .min_size(vec2(37., 36.))
+                                                                        .min_size(vec2(30., 34.))
                                                                         .corner_radius(12),
                                                                 )
                                                                 .clicked()
                                                             {
-                                                                action = Some((m.id, Action::Reaction(Some(emoji))));
+                                                                action = Some((m.id, Action::Reaction(Some(reactions::standard(emoji)))));
                                                                 ui.close();
                                                             }
-                                                        }
-                                                    });
-                                                    if !m.reactions.is_empty()
+                                                        }if icon(ui,"right","Все реакции",false){self.account.picker.target=Some((id,m.id));ui.close();}
+});
+if !m.reactions.is_empty()
                                                         && ui
                                                             .add_enabled(self.pending.is_none(), Button::new("Убрать мои реакции"))
                                                             .clicked()
@@ -656,6 +663,20 @@ impl Glasem {
         }
         if let Some(mid) = earlier {
             self.request(Request::History(id, mid, false));
+        }
+        if let Some((mid, name)) = download
+            && !demo
+            && let Some(path) = rfd::FileDialog::new()
+                .set_file_name(
+                    std::path::Path::new(&name)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .filter(|s| !s.contains(':'))
+                        .unwrap_or("file.bin"),
+                )
+                .save_file()
+        {
+            let _ = self.link.tx.send(Request::Download(id, mid, path));
         }
         if let Some(mid) = photo {
             self.open_photo(id, mid);
@@ -815,6 +836,20 @@ impl Glasem {
 
 impl Glasem {
     pub fn message_panels(&mut self, ctx: &Context) {
+        if let Some((id, mid, choice)) =
+            self.account
+                .picker
+                .show(ctx, self.pending.is_none(), &self.link)
+        {
+            self.request(Request::MessageAction(
+                id,
+                mid,
+                network::Action::Reaction(Some(choice)),
+            ));
+        }
+        if let Some(q) = self.account.picker.search.take() {
+            let _ = self.link.tx.send(Request::Custom(q));
+        }
         let frame = Frame::NONE
             .inner_margin(17)
             .corner_radius(18)
