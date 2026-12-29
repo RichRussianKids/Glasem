@@ -48,6 +48,9 @@ impl Glasem {
             }
         }
         self.account.dial = None;
+        if call.is_none() {
+            self.account.video_texture = None;
+        }
         self.account.call = call;
         self.account.call_notice = (!message.is_empty()).then(|| (Instant::now(), message));
     }
@@ -104,7 +107,7 @@ impl Glasem {
                     ui.strong(format!("Telegram · ID {}",v.peer));
                 }
                 if let Some(c)=confirm{
-                    ui.label("Аудиозвонок Telegram · бета");
+                    ui.checkbox(&mut self.account.dial_video,"Видеозвонок · камера выключена");
                     ui.add_space(7.);
                     ui.label(RichText::new("После соединения включится микрофон. При прямой связи собеседник может узнать ваш IP-адрес.").size(14.).color(DIM));
                     ui.add_space(12.);
@@ -113,12 +116,12 @@ impl Glasem {
                         if action(ui,"Отмена",secondary){self.account.dial=None;}
                         if action(ui,"Позвонить",green)&&let Some(peer)=c.peer{
                             self.account.dial=None;
-                            self.voice_command(Command::Start(c.id,peer));
+                            self.voice_command(Command::Start(c.id,peer,self.account.dial_video));
                         }
                     });
                 }else if let Some(v)=current{
                     let caption=match v.phase{
-                        Phase::Incoming=>"Входящий аудиозвонок".into(),
+                        Phase::Incoming=>if v.screen.is_some(){"Видеозвонок · камера выключена"}else{"Входящий аудиозвонок"}.into(),
                         Phase::Dialing=>"Вызов…".into(),
                         Phase::Ringing=>"Идут гудки…".into(),
                         Phase::Connecting=>"Соединение…".into(),
@@ -129,7 +132,11 @@ impl Glasem {
                     };
                     ui.label(RichText::new(caption).color(MINT));
                     if v.phase==Phase::Incoming{ui.add_space(6.);ui.label(RichText::new("При ответе включится микрофон. Собеседник может узнать ваш IP-адрес.").size(14.).color(DIM));}
-                    if !v.emoji.is_empty(){
+                    if let Some(screen)=&v.screen && v.phase==Phase::Talking{
+screen.render(ui,&mut self.account.video_texture);
+if action(ui,if screen.camera{"Выключить камеру"}else{"Включить камеру"},secondary){self.voice_command(Command::Camera(v.id,!screen.camera));}
+}
+if !v.emoji.is_empty(){
                         ui.label(RichText::new(v.emoji).size(20.)).on_hover_text("Сравните эти эмодзи с собеседником");
                     }
                     ui.add_space(10.);

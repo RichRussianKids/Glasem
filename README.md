@@ -1,8 +1,8 @@
-# Glasem Rust · 0.6.0-beta.6
+# Glasem Rust · 0.6.0-beta.7
 
 Экспериментальный клиент Telegram для Windows x64 на Rust. Интерфейс и переписка работают в одном окне. WebView, Qt и отдельный AyuGram для запуска не нужны. Это независимый проект, часть функций AyuGram ещё предстоит перенести.
 
-[Установщик и портативная версия для Windows x64](https://github.com/RichRussianKids/Glasem/releases/tag/v0.6.0-beta.6)
+[Установщик и портативная версия для Windows x64](https://github.com/RichRussianKids/Glasem/releases/tag/v0.6.0-beta.7)
 
 ## Запуск
 
@@ -12,11 +12,18 @@
 
 На телефоне откройте **Telegram → Настройки → Устройства → Подключить устройство** и отсканируйте код. Если включена двухэтапная проверка, введите облачный пароль. Также доступен вход по номеру телефона. [Описание QR-входа в Telegram](https://core.telegram.org/api/qr-login).
 
+## Новое в beta.7
+
+- Откройте меню ☰ или настройки сочетанием **Ctrl + запятая**. В разделе «Оформление» можно менять цвет, прозрачность и радиус размытия меню.
+- Нажмите имя чата и выберите вкладку, чтобы развернуть список файлов, ссылок или музыки. Звуковые файлы до 32 МБ можно слушать внутри клиента.
+- В меню сообщения доступны перевод через Telegram, пересылка с подтверждением получателя и копирование имени файла.
+- В профиле группы доступны участники активного разговора, планирование при наличии прав и напоминания. Для входа в голосовой чат нажмите «Присоединиться к разговору» и подтвердите вход. Используются аудиоустройства Windows с выключенной передачей микрофона. Групповой звук экспериментальный, обработка до 64 участников. Вход в живую группу не проверен.
+
 ## Личные звонки · экспериментальная функция
 
-Нажмите трубку в личной переписке или **Звонок** в профиле. Проверьте собеседника и подтвердите вызов. Для входящих откройте **Ctrl+, → AyuGram → Принимать личные аудиозвонки в Glasem**. По умолчанию входящие выключены. Glasem должен оставаться запущенным. Во время разговора можно отключить микрофон, сверить четыре эмодзи с собеседником и завершить вызов.
+Нажмите трубку в личной переписке или **Звонок** в профиле. Проверьте собеседника и подтвердите вызов. Для входящих откройте **Ctrl+, → AyuGram → Принимать личные звонки в Glasem**. По умолчанию входящие выключены. Glasem должен оставаться запущенным. Во время разговора можно отключить микрофон, сверить четыре эмодзи с собеседником и завершить вызов.
 
-Голос передаётся через устройства Windows по умолчанию. При прямом соединении участники могут узнать IP-адреса друг друга. Если Telegram запрещает прямое соединение, Glasem прерывает установку связи. Поддерживаются личные звонки с IPv4, UDP и совместимым WebRTC 8/9. Режим только через ретранслятор, видео и групповые вызовы пока недоступны. Протестирован обмен звуком между двумя экземплярами движка на синтетическом сигнале. Звонок с официальным клиентом и физическими устройствами ещё не проверен.
+Голос передаётся через устройства Windows по умолчанию. При прямом соединении участники могут узнать IP-адреса друг друга. Если Telegram запрещает прямое соединение, Glasem прерывает установку связи. Поддерживаются личные звонки с IPv4, UDP и совместимым WebRTC 8/9. Режим только через ретранслятор пока недоступен. При подтверждении звонка можно выбрать видео. Для передачи изображения после соединения включите камеру вручную. Локальный тест передаёт синтетический звук и видео H.264 между двумя экземплярами движка. Звонок с официальным клиентом и физическими устройствами ещё не проверен.
 
 ## Действия в переписке
 
@@ -66,7 +73,7 @@
 
 ## Ограничения беты
 
-Вход, доставка сообщений и синхронизация с реальным аккаунтом ещё не проверены. Отсутствуют видеозвонки, групповые звонки, истории Telegram, несколько аккаунтов, полный набор действий с мультимедиа, плагины и часть расширенных настроек AyuGram. Эмодзи зависят от шрифтов Windows.
+Вход, доставка сообщений и синхронизация с реальным аккаунтом ещё не проверены. Отсутствуют групповые видеозвонки, истории Telegram, несколько аккаунтов, полный набор действий с мультимедиа, плагины и часть расширенных настроек AyuGram. Для эмодзи вне комплекта используются системные шрифты.
 
 ## Сборка
 
@@ -112,3 +119,31 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Групповой звук использует [tgcalls-rs](https://github.com/omauser119/tgcalls-rs) с WebRTC на Rust.
+
+## Emoji artwork
+
+[Fluent Emoji 3D](https://github.com/lobehub/fluent-emoji) · Copyright © 2023 LobeHub. Based on [Microsoft Fluent Emoji](https://github.com/microsoft/fluentui-emoji). Packaged as WebP.
+
+    MIT License
+
+    Copyright (c) Microsoft Corporation.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE

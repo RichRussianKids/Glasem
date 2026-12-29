@@ -88,7 +88,11 @@ impl Glasem {
                 }
                 ui.add_space(8.);
                 if icon(ui, "settings", "Настройки", self.settings) {
-                    self.settings = !self.settings;
+                    if self.settings {
+                        self.settings = false;
+                    } else {
+                        self.open_settings(3);
+                    }
                     self.confirm_exit = false;
                 }
                 if icon(
@@ -244,6 +248,7 @@ impl Glasem {
             .id(Id::new(("preferences",self.tab)))
             .vscroll(true)
             .open(&mut open)
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0., 0.])
@@ -251,20 +256,18 @@ impl Glasem {
             .default_height((ctx.content_rect().height()-110.).clamp(235.,625.))
             .frame(
                 Frame::window(&ctx.style())
-                    .inner_margin(22)
-                    .corner_radius(18),
+                    .inner_margin(17).fill(tint(18,21,28,253))
+                    .stroke(Stroke::new(1_f32,white(24))).corner_radius(24),
             )
             .show(ctx, |ui| {
                 ui.set_width(350.);
                 ui.spacing_mut().item_spacing.y = 8.;
 
-                ui.horizontal(|ui|{
-                    for (n,title) in ["Оформление","AyuGram","Аккаунт"].iter().enumerate(){
-                        ui.selectable_value(&mut self.tab,n,*title);
-                    }
-                });
-                ui.separator();
-                if self.tab==0 {
+                ui.spacing_mut().button_padding=vec2(8.,6.);
+                ui.visuals_mut().selection.bg_fill=tint(97,86,174,225);
+                self.settings_header(ui);
+                if self.tab>=3{self.settings_section(ui,&mut save);}
+                else if self.tab==0 {
                     Grid::new("layouts").num_columns(3).spacing([6.,5.]).show(ui,|ui|{
                         for (i,(mode,name)) in LayoutMode::ALL.into_iter().enumerate(){
                             if ui.add_sized([110.,30.],Button::new(name).selected(mode==self.prefs.layout)).clicked(){
@@ -300,9 +303,15 @@ impl Glasem {
                 save |= ui
                     .add(Slider::new(&mut self.prefs.size, 13.0..=23.0).text("Текст сообщений"))
                     .changed();
+                ui.separator();
+                ui.strong("Всплывающие меню");
+                ui.horizontal(|ui|{save|=ui.color_edit_button_srgb(&mut self.prefs.menu_color).changed();ui.label("Цвет тонировки");});
+                save|=ui.add(Slider::new(&mut self.prefs.menu_alpha,70..=255).text("Плотность")).changed();
+                save|=ui.add(Slider::new(&mut self.prefs.menu_blur,0..=32).text("Размытие").suffix(" px")).changed();
                 if ui.button("Сбросить оформление").clicked(){
                     let p=&mut self.prefs;
                     let d=Settings::default();
+                    p.menu_alpha=d.menu_alpha;p.menu_color=d.menu_color;p.menu_blur=d.menu_blur;
                     p.layout=d.layout;p.zoom=d.zoom;p.curve=d.curve;p.blur=d.blur;p.wallpaper=d.wallpaper;
                     p.color=d.color;p.tint=d.tint;p.frost=d.frost;p.opacity=d.opacity;p.size=d.size;
                     p.avatar_radius=d.avatar_radius;p.message_radius=d.message_radius;save=true;
@@ -323,12 +332,12 @@ impl Glasem {
                     .color(DIM)
                     .size(13.),
                 );
-                ui.strong("Голосовые звонки · бета");
-                if ui.checkbox(&mut self.prefs.incoming_calls,"Принимать личные аудиозвонки в Glasem").changed(){
+                ui.strong("Личные звонки · бета");
+                if ui.checkbox(&mut self.prefs.incoming_calls,"Принимать личные звонки в Glasem").changed(){
                     self.voice_command(crate::calls::Command::Incoming(self.prefs.incoming_calls));
                     save=true;
                 }
-                ui.small("Только при запущенном Glasem. При прямом соединении собеседник может узнать ваш IP-адрес. Видеозвонки остаются на других устройствах.");
+                ui.small("Только при запущенном Glasem. При прямом соединении собеседник может узнать ваш IP-адрес. Камера включается вручную.");
                 ui.strong("История сообщений");
                 save|=ui.checkbox(&mut self.prefs.dim_deleted,"Приглушать удалённые сообщения").changed();
                 save|=ui.checkbox(&mut self.prefs.save_bots,"Сохранять историю и для ботов").changed();
@@ -441,7 +450,7 @@ impl Glasem {
                     }
                 }
                 }
-                if ui.button("Готово").clicked(){self.settings=false;}
+                if self.tab!=3 && ui.button("Готово").clicked(){self.open_settings(3);}
             });
         self.settings &= open;
         if save {
@@ -529,12 +538,24 @@ impl Glasem {
                             },
                         );
                     }
-                    response.context_menu(|ui| {
-                        if ui.button("Профиль").clicked() {
-                            profile = Some(chat.clone());
-                            ui.close();
-                        }
-                    });
+                    Popup::context_menu(&response)
+                        .frame(Frame::NONE)
+                        .show(|ui| {
+                            present::popup(
+                                ui,
+                                (
+                                    self.prefs.menu_color,
+                                    self.prefs.menu_alpha,
+                                    self.prefs.menu_blur,
+                                ),
+                                |ui| {
+                                    if ui.button("Профиль").clicked() {
+                                        profile = Some(chat.clone());
+                                        ui.close();
+                                    }
+                                },
+                            )
+                        });
                     if self.compact {
                         self.portrait(ui, r.center(), 22., chat);
                         if !self.prefs.hide_unread && chat.unread > 0 {

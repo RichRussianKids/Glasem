@@ -163,3 +163,121 @@ pub fn schedule(ctx: &Context, frame: &eframe::Frame, rect: Rect) {
             callback: Arc::new(cb),
         });
 }
+
+pub fn popup(ui: &mut Ui, prefs: ([u8; 3], u8, u8), content: impl FnOnce(&mut Ui)) {
+    let slot = ui.painter().add(Shape::Noop);
+    let [r, g, b] = prefs.0;
+    let frame = Frame::NONE
+        .inner_margin(8)
+        .corner_radius(16)
+        .fill(crate::tint(r, g, b, prefs.1))
+        .stroke(Stroke::new(1_f32, crate::white(22)));
+    let out = frame.show(ui, |ui| {
+        ui.set_width(228.);
+        ui.spacing_mut().item_spacing.y = 3.;
+        ui.spacing_mut().interact_size.y = 30.;
+        ui.spacing_mut().button_padding = vec2(10., 7.);
+        ui.style_mut().visuals.button_frame = false;
+        ui.with_layout(Layout::top_down_justified(Align::LEFT), content);
+    });
+    let rect = out.response.rect;
+    let radius = prefs.2.min(32);
+    if radius == 0 {
+        return;
+    }
+    let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
+        let vp = info.viewport_in_pixels();
+        let (x, y, w, h) = (vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px);
+        if w < 4 || h < 4 || w as i64 * h as i64 > 2_000_000 {
+            return;
+        }
+        let gl = painter.gl();
+        // Only sample the already painted area of this client, before the popup text is drawn.
+        unsafe {
+            let mut raw = vec![0u8; (w * h * 4) as usize];
+            gl.read_pixels(
+                x,
+                y,
+                w,
+                h,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut raw)),
+            );
+            let Some(img) = image::RgbaImage::from_raw(w as u32, h as u32, raw) else {
+                return;
+            };
+            let mut blurred =
+                image::imageops::fast_blur(&img, radius as f32 * info.pixels_per_point);
+            let edge = (16. * info.pixels_per_point).min(w.min(h) as f32 / 2.);
+            for j in 0..edge.ceil() as u32 {
+                for i in 0..edge.ceil() as u32 {
+                    let alpha = (edge - (edge - j as f32 - 0.5).hypot(edge - i as f32 - 0.5) + 0.5)
+                        .clamp(0., 1.);
+                    for xx in [i, w as u32 - 1 - i] {
+                        for yy in [j, h as u32 - 1 - j] {
+                            let src = img.get_pixel(xx, yy);
+                            let dst = blurred.get_pixel_mut(xx, yy);
+                            for k in 0..4 {
+                                dst[k] =
+                                    (src[k] as f32 * (1. - alpha) + dst[k] as f32 * alpha) as u8;
+                            }
+                        }
+                    }
+                }
+            }
+            let old = gl.get_parameter_framebuffer(glow::READ_FRAMEBUFFER_BINDING);
+            let binding = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
+            let Ok(tex) = gl.create_texture() else { return };
+            let Ok(fb) = gl.create_framebuffer() else {
+                gl.delete_texture(tex);
+                return;
+            };
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                w,
+                h,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(blurred.as_raw())),
+            );
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fb));
+            gl.framebuffer_texture_2d(
+                glow::READ_FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(tex),
+                0,
+            );
+            if gl.check_framebuffer_status(glow::READ_FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE {
+                gl.blit_framebuffer(
+                    0,
+                    0,
+                    w,
+                    h,
+                    x,
+                    y,
+                    x + w,
+                    y + h,
+                    glow::COLOR_BUFFER_BIT,
+                    glow::NEAREST,
+                );
+            }
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, old);
+            gl.bind_texture(glow::TEXTURE_2D, binding);
+            gl.delete_framebuffer(fb);
+            gl.delete_texture(tex);
+        }
+    });
+    ui.painter().set(
+        slot,
+        PaintCallback {
+            rect,
+            callback: Arc::new(cb),
+        },
+    );
+}

@@ -40,6 +40,8 @@ use std::{
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub enum Request {
+    Devices,
+    Play(i64, i32, String),
     MessageAction(i64, i32, Action),
     Download(i64, i32, std::path::PathBuf),
     Gallery(i64, crate::gallery::Tab, i32),
@@ -61,6 +63,9 @@ pub enum Request {
     Photo(i64, i32),
 }
 pub enum Event {
+    Translation(String),
+    Devices(Vec<(String, String)>),
+    Audio(crate::gallery::Track, String),
     Updated(i64, i32, Action, Option<Bubble>),
     VoiceReady(crate::calls::Control),
     Voice(Option<crate::calls::View>, String),
@@ -94,6 +99,8 @@ pub struct Link {
     pub rx: mpsc::Receiver<Event>,
 }
 pub enum Action {
+    Forward(i64),
+    Translate(&'static str),
     Reaction(Option<&'static str>),
     Pin(bool),
     Save,
@@ -431,10 +438,60 @@ impl Worker {
 
     async fn handle(&mut self, r: Request, ghost: &AtomicBool) -> Result<Event> {
         match r {
+            Request::Devices => {
+                let tl::enums::account::Authorizations::Authorizations(list) = self
+                    .client()?
+                    .invoke(&tl::functions::account::GetAuthorizations {})
+                    .await?;
+                Ok(Event::Devices(
+                    list.authorizations
+                        .into_iter()
+                        .map(|tl::enums::Authorization::Authorization(a)| {
+                            let when = DateTime::from_timestamp(a.date_active.into(), 0)
+                                .unwrap_or_default()
+                                .with_timezone(&Local)
+                                .format("%d.%m.%y %H:%M");
+                            (
+                                format!("{}  {}", a.app_name, a.app_version),
+                                format!(
+                                    "{} · {} · {}",
+                                    a.device_model,
+                                    a.country,
+                                    if a.current {
+                                        "Это устройство".into()
+                                    } else {
+                                        when.to_string()
+                                    }
+                                ),
+                            )
+                        })
+                        .collect(),
+                ))
+            }
             Request::MessageAction(id, mid, action) => {
                 let client = self.client()?;
                 let peer = self.peer(id)?;
                 match &action {
+                    Action::Forward(dest) => {
+                        client
+                            .forward_messages(self.peer(*dest)?, &[mid], peer)
+                            .await?;
+                        return Ok(Event::Updated(id, mid, action, None));
+                    }
+                    Action::Translate(lang) => {
+                        let tl::enums::messages::TranslatedText::TranslateResult(res) = client
+                            .invoke(&tl::functions::messages::TranslateText {
+                                peer: Some(peer.into()),
+                                id: Some(vec![mid]),
+                                text: None,
+                                to_lang: (*lang).into(),
+                                tone: None,
+                            })
+                            .await?;
+                        let tl::enums::TextWithEntities::Entities(value) =
+                            res.result.into_iter().next().context("Нет перевода")?;
+                        return Ok(Event::Translation(value.text));
+                    }
                     Action::Reaction(Some(emoji)) => {
                         client.send_reactions(peer, mid, *emoji).await?
                     }
@@ -626,6 +683,11 @@ impl Worker {
                     };
                     let last = d.last_message.as_ref().map(bubble).unwrap_or_default();
                     chats.push(Chat {
+                        contact: matches!(d.peer(),Peer::User(u) if u.contact()),
+                        display_name: match d.peer() {
+                            Peer::User(u) if u.is_self() => u.full_name(),
+                            _ => String::new(),
+                        },
                         peer: Some(peer),
                         phone: match d.peer() {
                             Peer::User(u) => u.phone().unwrap_or_default().into(),
@@ -706,6 +768,34 @@ impl Worker {
                     client.send_message(peer, msg).await?;
                 }
                 Ok(Event::Sent(id))
+            }
+            Request::Play(id, mid, title) => {
+                let client = self.client()?;
+                let rows = client.get_messages_by_id(self.peer(id)?, &[mid]).await?;
+                let m = rows
+                    .first()
+                    .and_then(Option::as_ref)
+                    .context("Запись недоступна")?;
+                ensure!(
+                    matches!(&m.raw,tl::enums::Message::Message(v) if !v.noforwards && v.ttl_period.is_none()),
+                    "Запись защищена"
+                );
+                let media = m.media().context("Нет аудио")?;
+                const MAX: usize = 32 * 1024 * 1024;
+                ensure!(
+                    media.size().is_some_and(|s| s <= MAX),
+                    "Плеер поддерживает записи до 32 МБ"
+                );
+                let mut stream = client.iter_download(&media);
+                let mut data = Vec::new();
+                while let Some(bytes) = stream.next().await? {
+                    ensure!(data.len() + bytes.len() <= MAX, "Запись слишком большая");
+                    data.extend_from_slice(&bytes);
+                }
+                ensure!(media.size() == Some(data.len()), "Неполная запись");
+                let track =
+                    tokio::task::spawn_blocking(move || crate::gallery::track(data)).await??;
+                Ok(Event::Audio(track, title))
             }
             Request::Download(id, mid, path) => {
                 let client = self.client()?;
@@ -928,6 +1018,11 @@ fn bubble(m: &Message) -> Bubble {
         .into()
     };
     Bubble {
+        filename: if let Some(Media::Document(d)) = m.media() {
+            d.name().map(str::to_owned)
+        } else {
+            None
+        },
         seconds: date.format("%S").to_string(),
         pinned: m.pinned(),
         reactions: match &m.raw {

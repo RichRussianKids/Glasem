@@ -72,11 +72,34 @@ fn last_seen(t: i32, now: DateTime<Local>) -> String {
 }
 use crate::gallery::{Item, Tab};
 pub enum Change {
+    Schedule,
+    Reminder(tl::enums::InputGroupCall, bool),
     Mute(bool),
     Name(String, String),
 }
 pub async fn change(client: Client, peer: PeerRef, op: &Change) -> anyhow::Result<()> {
     match op {
+        Change::Schedule => {
+            let random_id =
+                getrandom::u32().map_err(|_| anyhow::anyhow!("Ошибка Windows RNG"))? as i32;
+            client
+                .invoke(&tl::functions::phone::CreateGroupCall {
+                    peer: peer.into(),
+                    rtmp_stream: false,
+                    random_id,
+                    title: None,
+                    schedule_date: Some((Local::now().timestamp() + 1800) as i32),
+                })
+                .await?;
+        }
+        Change::Reminder(call, subscribed) => {
+            client
+                .invoke(&tl::functions::phone::ToggleGroupCallStartSubscription {
+                    call: call.clone(),
+                    subscribed: *subscribed,
+                })
+                .await?;
+        }
         Change::Mute(mute) => {
             let ok = client
                 .invoke(&tl::functions::account::UpdateNotifySettings {
@@ -116,12 +139,55 @@ pub async fn change(client: Client, peer: PeerRef, op: &Change) -> anyhow::Resul
 }
 #[derive(Default)]
 pub struct Details {
+    room: Option<Room>,
     address: String,
     about: String,
     count: Option<i32>,
 }
+struct Room {
+    call: tl::enums::InputGroupCall,
+    title: String,
+    count: i32,
+    scheduled: Option<i32>,
+    subscribed: bool,
+    participants: Vec<String>,
+}
+async fn room(client: &Client, call: Option<tl::enums::InputGroupCall>) -> Option<Room> {
+    let call = call?;
+    let tl::enums::phone::GroupCall::Call(data) = client
+        .invoke(&tl::functions::phone::GetGroupCall {
+            call: call.clone(),
+            limit: 24,
+        })
+        .await
+        .ok()?;
+    let tl::enums::GroupCall::Call(info) = data.call else {
+        return None;
+    };
+    let mut participants = vec![];
+    for tl::enums::GroupCallParticipant::Participant(p) in data.participants {
+        if let tl::enums::Peer::User(u) = p.peer
+            && !p.left
+            && let Some(name) = data.users.iter().find_map(|v| match v {
+                tl::enums::User::User(x) if x.id == u.user_id => x.first_name.as_ref(),
+                _ => None,
+            })
+        {
+            participants.push(name.clone());
+        }
+    }
+    Some(Room {
+        call,
+        title: info.title.unwrap_or_else(|| "Голосовой чат".into()),
+        count: info.participants_count,
+        scheduled: info.schedule_date,
+        subscribed: info.schedule_start_subscribed,
+        participants,
+    })
+}
 #[derive(Default)]
 pub struct Card {
+    pub expanded: bool,
     pub saved: bool,
     pub tab: Tab,
     pub items: Vec<Item>,
@@ -142,6 +208,7 @@ pub async fn load(client: Client, peer: PeerRef) -> anyhow::Result<Details> {
                 .await?;
             let tl::enums::UserFull::Full(u) = f.full_user;
             return Ok(Details {
+                room: None,
                 address: u
                     .business_location
                     .map(|tl::enums::BusinessLocation::Location(v)| v.address)
@@ -168,10 +235,12 @@ pub async fn load(client: Client, peer: PeerRef) -> anyhow::Result<Details> {
     let tl::enums::messages::ChatFull::Full(f) = reply;
     Ok(match f.full_chat {
         tl::enums::ChatFull::Full(c) => Details {
+            room: room(&client, c.call).await,
             about: c.about,
             ..Default::default()
         },
         tl::enums::ChatFull::ChannelFull(c) => Details {
+            room: room(&client, c.call).await,
             about: c.about,
             count: c.participants_count,
             address: match c.location {
@@ -186,6 +255,7 @@ impl Glasem {
     pub fn open_profile(&mut self, c: &Chat) {
         let details = if self.account.stage == Stage::Demo {
             Some(Some(Details {
+                room: None,
                 about: "Фотография · путешествия".into(),
                 address: "Санкт-Петербург".into(),
                 count: None,
@@ -320,6 +390,11 @@ impl Glasem {
                     if icon(ui, "close", "Закрыть", false) {
                         open = false;
                     }
+                    if card.expanded{
+                        if ui.button("←  Профиль").clicked(){card.expanded=false;card.selected=None;}
+                        ui.add(Label::new(RichText::new(&c.name).strong()).truncate());
+                        return;
+                    }
                     ui.label(
                         RichText::new(if c.channel {
                             "Канал"
@@ -363,10 +438,11 @@ impl Glasem {
                     });
                 });
                 ScrollArea::vertical()
-                    .id_salt(("card-body", id))
+                    .id_salt(("card-body", id,card.tab as usize,card.expanded,card.selected))
                     .max_height((area.height() - 140.).max(180.))
                     .show(ui, |ui| {
                         ui.set_width(334.);
+                        if !card.expanded{
                         ui.vertical_centered(|ui| {
                             let (r, _) = ui.allocate_exact_size(Vec2::splat(102.), Sense::hover());
                             if let Some(img) = self.account.avatars.get(&id) {
@@ -503,6 +579,32 @@ impl Glasem {
                                     ui.small("Описание недоступно");
                                 }
                                 Some(Some(info)) => {
+                                    if let Some(room)=&info.room{
+                                        ui.colored_label(MINT,&room.title);
+                                        if let Some(at)=room.scheduled.and_then(|ts|DateTime::from_timestamp(ts.into(),0)){
+                                            ui.label(at.with_timezone(&Local).format("%d.%m.%Y  %H:%M").to_string());
+                                            if ui.add_enabled(ready,Button::new(if room.subscribed{"Отменить напоминание"}else{"Напомнить о начале"})).clicked(){
+                                                self.request(Request::Change(id,Change::Reminder(room.call.clone(),!room.subscribed)));
+                                            }
+                                        }else{
+                                            ui.label(format!("В эфире · {}",room.count));
+                                            ui.weak(room.participants.join(", "));
+                                            if self.account.call.is_none()&&self.account.voice.is_some(){
+                                                ui.menu_button("Присоединиться к разговору",|ui|{
+                                                    ui.label("Войти под своим именем? Glasem откроет аудиоустройства. Микрофон будет выключен.");
+                                                    if ui.button("Войти без звука микрофона").clicked(){
+                                                        self.voice_command(crate::calls::Command::Join(id,room.call.clone()));
+                                                        open=false;ui.close();
+                                                    }
+                                                });
+                                            }
+                                        }
+                                    }else if c.group && ready{
+                                        ui.menu_button("Запланировать голосовой чат",|ui|{
+                                            ui.label("Создать встречу через 30 минут для всей группы? Нужны права администратора.");
+                                            if ui.button("Создать встречу").clicked(){self.request(Request::Change(id,Change::Schedule));ui.close();}
+                                        });
+                                    }
                                     row(ui, "Местоположение", &info.address, "⌖", green);
                                     if let Some(n) = info.count {
                                         ui.label(format!(
@@ -523,45 +625,53 @@ impl Glasem {
                                 ui.small(format!("ID   {id}"));
                             }
                         });
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 2.;
-                            for (tab, name) in [
-                                (Tab::Media, "Медиа"),
-                                (Tab::Saved, "Сохранённое"),
-                                (Tab::Files, "Файлы"),
-                                (Tab::Links, "Ссылки"),
-                            ] {
-                                let active = tab == card.tab;
-                                if ui
-                                    .add(
-                                        Button::new(
-                                            RichText::new(name).size(13.).color(if active {
-                                                MINT
-                                            } else {
-                                                DIM
-                                            }),
-                                        )
-                                        .fill(if active {
-                                            white(22)
-                                        } else {
-                                            Color32::TRANSPARENT
-                                        })
-                                        .corner_radius(13)
-                                        .min_size(vec2(70., 32.)),
-                                    )
-                                    .clicked()
-                                    && !active
-                                {
-                                    card.tab = tab;
-                                    card.items.clear();
-                                    card.more = live;
-                                    card.failed = false;
-                                    card.busy = false;
-                                    card.selected = None;
-                                    card.saved = false;
-                                }
-                            }
-                        });
+                        }
+                        if let Some(n)=card.items.first().and_then(|item|item.total){ui.weak(format!("Всего · {n}"));}
+                        ScrollArea::horizontal()
+                            .id_salt("gallery-tabs")
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 3.;
+                                    for (tab, name) in [
+                                        (Tab::Media, "Медиа"),
+                                        (Tab::Saved, "Сохранённое"),
+                                        (Tab::Files, "Файлы"),
+                                        (Tab::Links, "Ссылки"),
+                                        (Tab::Music, "Музыка"),
+                                        (Tab::Voice, "Голосовые"),
+                                        (Tab::Gif, "GIF"),
+                                    ] {
+                                        let active = tab == card.tab;
+                                        if ui
+                                            .add(
+                                                Button::new(
+                                                    RichText::new(name)
+                                                        .size(13.)
+                                                        .color(if active { MINT } else { DIM }),
+                                                )
+                                                .fill(if active {
+                                                    white(22)
+                                                } else {
+                                                    Color32::TRANSPARENT
+                                                })
+                                                .corner_radius(13)
+                                                .min_size(vec2(70., 32.)),
+                                            )
+                                            .clicked()
+                                        {
+                                            card.expanded=true;
+                                            if active{continue;}
+                                            card.tab = tab;
+                                            card.items.clear();
+                                            card.more = live;
+                                            card.failed = false;
+                                            card.busy = false;
+                                            card.selected = None;
+                                            card.saved = false;
+                                        }
+                                    }
+                                });
+                            });
                         if let Some(i) = card.selected
                             && let Some(item) = card.items.get(i)
                         {
@@ -584,6 +694,7 @@ impl Glasem {
                             }
                             ui.label(&item.text);
                             if card.tab == Tab::Links {
+                                if let Some(url)=item.url.as_ref().filter(|u|!item.text.contains(u.as_str())){ui.hyperlink_to(snippet(url,36),url);}
                                 for url in item.text.split_whitespace().filter(|s| {
                                     s.starts_with("https://") || s.starts_with("http://")
                                 }) {
@@ -593,12 +704,24 @@ impl Glasem {
                             if ui.button("Скопировать текст").clicked() {
                                 ctx.copy_text(item.text.clone());
                             }
-                            if matches!(card.tab, Tab::Files | Tab::Media)
+                            if matches!(card.tab,Tab::Music|Tab::Voice)
                                 && ui
-                                    .add_enabled(ready, Button::new("Сохранить файл…"))
+                                    .add_enabled(
+                                        ready && self.account.call.is_none(),
+                                        Button::new("▶  Воспроизвести"),
+                                    )
                                     .clicked()
+                            {
+                                self.request(Request::Play(id, item.id, item.name.clone()));
+                            }
+                            if matches!(
+                                card.tab,
+                                Tab::Files | Tab::Media | Tab::Music | Tab::Voice | Tab::Gif
+                            ) && ui
+                                .add_enabled(ready, Button::new("Сохранить файл…"))
+                                .clicked()
                                 && let Some(path) = rfd::FileDialog::new()
-                                    .set_file_name(if item.photo {
+                                    .set_file_name(if let Some(ref filename)=item.filename{filename.as_str()}else if item.photo {
                                         "photo.jpg"
                                     } else if item.video {
                                         "video.mp4"
@@ -662,15 +785,7 @@ impl Glasem {
                                     });
                             } else {
                                 for (i, item) in card.items.iter().enumerate() {
-                                    if ui
-                                        .add(
-                                            Button::new(snippet(&item.text, 88))
-                                                .wrap()
-                                                .min_size(vec2(322., 40.))
-                                                .corner_radius(9),
-                                        )
-                                        .clicked()
-                                    {
+                                    if crate::gallery::tile(ui, item, card.tab).clicked() {
                                         clicked = Some(i);
                                     }
                                 }

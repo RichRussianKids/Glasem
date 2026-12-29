@@ -8,10 +8,19 @@ pub enum Tab {
     Saved,
     Files,
     Links,
+    Music,
+    Voice,
+    Gif,
 }
 pub const PAGE: usize = 12;
 pub struct Item {
+    pub total: Option<usize>,
+    pub filename: Option<String>,
     pub id: i32,
+    pub name: String,
+    pub info: String,
+    pub date: String,
+    pub url: Option<String>,
     pub text: String,
     pub image: Option<TextureHandle>,
     pub video: bool,
@@ -26,6 +35,7 @@ pub async fn load(
 ) -> anyhow::Result<Vec<Item>> {
     use tl::enums::{MessagesFilter as F, messages::Messages};
     let mut list = Vec::new();
+    let mut total = None;
     if tab == Tab::Saved {
         let r = client
             .invoke(&tl::functions::messages::GetSavedHistory {
@@ -48,13 +58,21 @@ pub async fn load(
         };
         for r in rows {
             if let tl::enums::Message::Message(m) = r {
-                list.push((m.id, m.message, m.media.and_then(Media::from_raw)));
+                list.push((
+                    m.id,
+                    m.date as i64,
+                    m.message,
+                    m.media.and_then(Media::from_raw),
+                ));
             }
         }
     } else {
         let filter = match tab {
             Tab::Media => F::InputMessagesFilterPhotoVideo,
             Tab::Files => F::InputMessagesFilterDocument,
+            Tab::Music => F::InputMessagesFilterMusic,
+            Tab::Voice => F::InputMessagesFilterVoice,
+            Tab::Gif => F::InputMessagesFilterGif,
             Tab::Links => F::InputMessagesFilterUrl,
             _ => unreachable!(),
         };
@@ -67,26 +85,114 @@ pub async fn load(
             if matches!(&m.raw,tl::enums::Message::Message(r) if r.ttl_period.is_some()) {
                 continue;
             }
-            list.push((m.id(), m.text().to_owned(), m.media()));
+            let mut text = m.text().to_owned();
+            if tab == Tab::Links
+                && let Some(entities) = m.fmt_entities()
+            {
+                for entity in entities {
+                    if let tl::enums::MessageEntity::TextUrl(u) = entity
+                        && !text.contains(&u.url)
+                    {
+                        text.push('\n');
+                        text.push_str(&u.url);
+                    }
+                }
+            }
+            list.push((m.id(), m.date().as_second(), text, m.media()));
+        }
+        if offset == 0 && !list.is_empty() {
+            total = it.total().await.ok();
         }
     }
     let mut out = vec![];
-    for (id, mut text, media) in list {
+    for (id, stamp, mut text, media) in list {
+        let date = chrono::DateTime::from_timestamp(stamp, 0)
+            .unwrap_or_default()
+            .with_timezone(&chrono::Local)
+            .format("%d.%m.%y  %H:%M")
+            .to_string();
+        let mut name = String::new();
+        let mut info = String::new();
+        let mut filename = None;
+        let mut url = text.split_whitespace().find_map(|s| {
+            url::Url::parse(s.trim_end_matches(['.', ',', ')']))
+                .ok()
+                .filter(|u| {
+                    matches!(u.scheme(), "http" | "https")
+                        && u.has_host()
+                        && u.username().is_empty()
+                })
+        });
+        if tab == Tab::Links
+            && let Some(u) = &url
+        {
+            name = u.host_str().unwrap_or_default().into();
+            info = text.replace(u.as_str(), "");
+        }
+
         let mut video = false;
         let photo = matches!(media, Some(Media::Photo(_)));
         let thumbs = match media {
             Some(Media::Photo(p)) => p.thumbs(),
+            Some(Media::WebPage(w)) if tab == Tab::Links => {
+                if let tl::enums::WebPage::Page(p) = w.raw.webpage {
+                    if let Ok(link) = url::Url::parse(&p.url)
+                        && matches!(link.scheme(), "https" | "http")
+                        && link.username().is_empty()
+                    {
+                        name = link.host_str().unwrap_or_default().into();
+                        url = Some(link);
+                    }
+                    if let Some(desc) = p.description.or(p.title) {
+                        info = desc;
+                    }
+                    p.photo
+                        .map(|p| grammers_client::media::Photo::from_raw(p).thumbs())
+                        .unwrap_or_default()
+                } else {
+                    vec![]
+                }
+            }
             Some(Media::Document(d)) => {
+                filename = d
+                    .name()
+                    .filter(|n| {
+                        !n.is_empty()
+                            && n.len() <= 200
+                            && !n.contains(['/', '\\', ':'])
+                            && !n.chars().any(char::is_control)
+                    })
+                    .map(str::to_owned);
                 video = d.mime_type().is_some_and(|s| s.starts_with("video/"));
-                if let Some(name) = d.name() {
-                    text = format!("{name}  {text}");
+                name = d.name().unwrap_or_default().to_owned();
+                if let Some(size) = d.size() {
+                    info = filesize(size);
+                }
+                if matches!(tab, Tab::Music | Tab::Voice) {
+                    if let Some(t) = d.audio_title() {
+                        name = if let Some(p) = d.performer() {
+                            format!("{p} — {t}")
+                        } else {
+                            t.into()
+                        };
+                    }
+                    if name.is_empty() {
+                        name = "Голосовое сообщение".into();
+                    }
+                    if let Some(t) = d.duration() {
+                        let n = t as u64;
+                        info = format!("{}:{:02}", n / 60, n % 60);
+                    }
+                }
+                if !name.is_empty() {
+                    text = format!("{name}\n{text}");
                 }
                 d.thumbs()
             }
             _ => vec![],
         };
         let mut image = None;
-        if tab == Tab::Media
+        if tab != Tab::Saved
             && let Some(t) = thumbs
                 .iter()
                 .filter(|s| (1..=196608).contains(&s.size()))
@@ -124,7 +230,16 @@ pub async fn load(
             }
             .to_owned();
         }
+        if name.is_empty() {
+            name = snippet(&text, 70);
+        }
         out.push(Item {
+            total,
+            filename,
+            date,
+            name,
+            info,
+            url: url.map(Into::into),
             id,
             text,
             image,
@@ -133,4 +248,210 @@ pub async fn load(
         });
     }
     Ok(out)
+}
+
+fn filesize(n: usize) -> String {
+    let mut size = n as f64;
+    let mut unit = "Б";
+    for u in ["КБ", "МБ", "ГБ"] {
+        if size < 1024. {
+            break;
+        }
+        size /= 1024.;
+        unit = u;
+    }
+    format!("{size:.1} {unit}")
+}
+pub fn tile(ui: &mut Ui, item: &Item, tab: Tab) -> Response {
+    let link = tab == Tab::Links;
+    let (r, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), if link { 78. } else { 58. }),
+        Sense::click(),
+    );
+    let p = ui.painter_at(r);
+    let point = r.left_center() + vec2(25., 0.);
+    let icon = Rect::from_center_size(point, Vec2::splat(40.));
+    if response.hovered() {
+        p.rect_filled(r, 12, white(16));
+    }
+    let audio = matches!(tab, Tab::Voice | Tab::Music);
+    let ext = item
+        .name
+        .rsplit_once('.')
+        .map(|x| x.1.to_lowercase())
+        .unwrap_or_default();
+    let badge = if link {
+        item.name.chars().take(1).collect::<String>().to_uppercase()
+    } else if audio {
+        "♫".into()
+    } else if tab == Tab::Saved {
+        "★".into()
+    } else {
+        snippet(&ext, 4)
+    };
+    let color = match ext.as_str() {
+        "zip" | "rar" | "7z" => Color32::from_rgb(221, 132, 34),
+        "pdf" => Color32::from_rgb(204, 76, 88),
+        "png" | "jpg" | "webp" => Color32::from_rgb(58, 160, 146),
+        _ => Color32::from_rgb(126, 107, 218),
+    };
+    if let Some(t) = &item.image {
+        Image::new(t).corner_radius(8).paint_at(ui, icon);
+    } else {
+        p.rect_filled(icon, if audio { 20 } else { 8 }, color);
+        label(
+            &p,
+            point,
+            Align2::CENTER_CENTER,
+            badge,
+            if link || audio { 21. } else { 13. },
+            true,
+            INK,
+        );
+    }
+    let left = r.left() + 55.;
+    let y = r.top() + 9.;
+    let line = |s: &str, dy: f32, sz: f32, strong: bool, color: Color32, right: f32| {
+        let p = ui.painter_at(Rect::from_min_max(
+            pos2(left, y + dy),
+            pos2(r.right() - right, y + dy + 19.),
+        ));
+        label(
+            &p,
+            pos2(left, y + dy),
+            Align2::LEFT_TOP,
+            s.replace(['\n', '\r'], " "),
+            sz,
+            strong,
+            color,
+        );
+    };
+    line(&item.name, 0., 15., true, INK, if link { 70. } else { 6. });
+    if link {
+        label(
+            &p,
+            pos2(r.right() - 6., y),
+            Align2::RIGHT_TOP,
+            item.date.split_whitespace().next().unwrap_or(""),
+            12.,
+            false,
+            DIM,
+        );
+        line(&item.info, 20., 13., false, DIM, 4.);
+        line(item.url.as_deref().unwrap_or(""), 39., 13., false, MINT, 4.);
+    } else {
+        let detail = if item.info.is_empty() {
+            item.date.clone()
+        } else {
+            format!("{}  ·  {}", item.info, item.date)
+        };
+        line(&detail, 21., 13., false, DIM, 4.);
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+#[test]
+fn units() {
+    assert_eq!(filesize(1572864), "1.5 МБ");
+}
+pub struct Player {
+    pub sink: rodio::Sink,
+    _stream: rodio::OutputStream,
+    pub title: String,
+}
+pub enum Track {
+    Voice(Vec<f32>),
+    Music(Vec<u8>),
+}
+pub fn track(data: Vec<u8>) -> anyhow::Result<Track> {
+    if data.get(28..36) != Some(b"OpusHead") {
+        return Ok(Track::Music(data));
+    }
+    let mut page = &data[..];
+    let mut count = 0;
+    while !page.is_empty() {
+        anyhow::ensure!(
+            page.starts_with(b"OggS") && page.len() >= 27,
+            "Неверная запись"
+        );
+        let n = page[26] as usize;
+        anyhow::ensure!(page.len() >= 27 + n, "Неполная запись");
+        let sizes = &page[27..27 + n];
+        count += sizes.iter().filter(|v| **v != 255).count();
+        anyhow::ensure!(count <= 6000, "Слишком длинное голосовое сообщение");
+        let length = 27 + n + sizes.iter().map(|n| *n as usize).sum::<usize>();
+        anyhow::ensure!(page.len() >= length, "Неполная запись");
+        page = &page[length..];
+    }
+    let (samples, _) = crangram_voip::audio::decode_voice_note(&data)?;
+    Ok(Track::Voice(samples))
+}
+impl Player {
+    pub fn new(data: Track, title: String) -> anyhow::Result<Self> {
+        let stream = rodio::OutputStreamBuilder::open_default_stream()?;
+        let sink = rodio::Sink::connect_new(stream.mixer());
+        match data {
+            Track::Music(bytes) => {
+                sink.append(rodio::Decoder::try_from(std::io::Cursor::new(bytes))?)
+            }
+            Track::Voice(samples) => {
+                sink.append(rodio::buffer::SamplesBuffer::new(1, 48000, samples))
+            }
+        }
+        Ok(Self {
+            sink,
+            _stream: stream,
+            title,
+        })
+    }
+}
+
+#[cfg(feature = "preview")]
+pub fn samples(tab: Tab) -> Vec<Item> {
+    let names = match tab {
+        Tab::Files => [
+            "Летняя поездка.zip",
+            "Наброски.webp",
+            "Календарь.pdf",
+            "Проект.svg",
+            "Финал.png",
+            "Glasem.zip",
+        ],
+        Tab::Music => [
+            "Дорога к морю",
+            "Огни города",
+            "Летнее утро",
+            "Ночные улицы",
+            "Прибой",
+            "До рассвета",
+        ],
+        _ => [
+            "telegram.org",
+            "github.com",
+            "rust-lang.org",
+            "t.me",
+            "docs.rs",
+            "egui.rs",
+        ],
+    };
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| Item {
+            id: i as i32 + 1,
+            total: Some(6),
+            name: name.to_string(),
+            filename: None,
+            text: name.to_string(),
+            photo: false,
+            video: false,
+            date: format!("{}.12.26  14:26", 28 - i),
+            info: match tab {
+                Tab::Music => format!("{}:28", i + 1),
+                Tab::Links => "Материалы для проекта Glasem".into(),
+                _ => filesize(168300 * (i + 1)),
+            },
+            url: (tab == Tab::Links).then(|| format!("https://{name}/")),
+            image: None,
+        })
+        .collect()
 }

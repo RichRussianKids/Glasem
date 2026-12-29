@@ -42,6 +42,9 @@ impl LayoutMode {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub menu_color: [u8; 3],
+    pub menu_alpha: u8,
+    pub menu_blur: u8,
     pub edit_label: String,
     pub incoming_calls: bool,
     pub filter_zalgo: bool,
@@ -84,6 +87,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             layout: LayoutMode::Glasem,
+            menu_color: [21, 24, 32],
+            menu_alpha: 204,
+            menu_blur: 10,
             edit_label: "изм.  ".into(),
             incoming_calls: false,
             zoom: 90,
@@ -125,6 +131,8 @@ impl Default for Settings {
 
 #[derive(Clone, Default)]
 pub struct Chat {
+    pub contact: bool,
+    pub display_name: String,
     pub peer: Option<grammers_session::types::PeerRef>,
     pub phone: String,
     pub muted: bool,
@@ -146,6 +154,8 @@ pub struct Chat {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Bubble {
+    #[serde(skip)]
+    pub filename: Option<String>,
     #[serde(skip)]
     pub reactions: String,
     #[serde(default)]

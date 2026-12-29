@@ -42,6 +42,8 @@ fn config(
     })
 }
 pub(super) struct Media {
+    pub failed: bool,
+    video: Option<video::Video>,
     socket: UdpSocket,
     local: SocketAddr,
     tg: TgCallsSession,
@@ -64,6 +66,7 @@ impl Media {
         key: [u8; 256],
         outgoing: bool,
         muted: bool,
+        screen: Option<&video::Screen>,
     ) -> Result<Self> {
         // This engine advertises its mapped address even with TURN. Fail closed when Telegram forbids P2P.
         ensure!(
@@ -95,7 +98,14 @@ impl Media {
         let socket = UdpSocket::bind("0.0.0.0:0")?;
         socket.set_nonblocking(true)?;
         let local = socket.local_addr()?;
-        let mut tg = TgCallsSession::new(config(key, outgoing, servers)?)?;
+        let mut cfg = config(key, outgoing, servers)?;
+        if screen.is_some() {
+            cfg.video_enabled = true;
+            cfg.rx_video_codecs
+                .push(crangram_voip::tgcalls::VideoRxCodec::H264);
+        }
+        let mut tg = TgCallsSession::new(cfg)?;
+        tg.set_local_video_active(false);
         tg.add_local_candidate(local);
         tg.start_initial_setup(0);
         tg.set_muted(muted);
@@ -115,6 +125,8 @@ impl Media {
             }
         });
         Ok(Self {
+            failed: false,
+            video: screen.map(video::Video::new),
             tg,
             socket,
             local,
@@ -130,6 +142,13 @@ impl Media {
         self.tg
             .handle_signaling(data, self.epoch.elapsed().as_millis() as u64)?;
         Ok(())
+    }
+    pub fn camera(&mut self, on: bool) {
+        if let Some(v) = &mut self.video {
+            self.failed = false;
+            v.toggle(on);
+            self.tg.set_local_video_active(on);
+        }
     }
     pub fn mute(&mut self, mute: bool) {
         if let Some(io) = &self.audio {
@@ -174,6 +193,11 @@ impl Media {
         );
         let connected = self.tg.is_connected();
         if connected {
+            if let Some(v) = &mut self.video
+                && !v.pump(&mut self.tg, now)?
+            {
+                self.failed = true;
+            }
             if self.audio.is_none() {
                 self.audio = Some(Audio::open(self.muted)?);
             }
@@ -215,8 +239,18 @@ mod tests {
     }
     #[test]
     fn two_rust_peers_carry_voice_without_hardware() -> Result<()> {
-        let mut a = TgCallsSession::new(config([5; 256], true, vec![])?)?;
-        let mut b = TgCallsSession::new(config([5; 256], false, vec![])?)?;
+        use crangram_voip::tgcalls::{BaselineH264Encoder, VideoRxCodec};
+        let endpoint = |outgoing| -> Result<TgCallsSession> {
+            let mut cfg = config([5; 256], outgoing, vec![])?;
+            cfg.video_enabled = true;
+            cfg.rx_video_codecs.push(VideoRxCodec::H264);
+            Ok(TgCallsSession::new(cfg)?)
+        };
+        let mut a = endpoint(true)?;
+        let mut b = endpoint(false)?;
+        let mut encoded = BaselineH264Encoder::new();
+        let frame = encoded.encode_rgba(&[90; 64 * 48 * 4], 64, 48);
+        let mut got_video = false;
         let x = "192.0.2.1:23001".parse()?;
         let y = "192.0.2.2:23002".parse()?;
         a.add_local_candidate(x);
@@ -242,6 +276,17 @@ mod tests {
                 a.handle_udp(y, x, &data, time)?;
             }
             if a.is_connected() && b.is_connected() {
+                if !got_video && i % 5 == 0 {
+                    a.set_local_video_active(true);
+                    a.push_video_annex_b(&frame, (time * 90) as u32, time)?;
+                }
+                for v in b.drain_video_access_units() {
+                    let mut d = rust_h264::decoder::Decoder::new();
+                    for nal in rust_h264::nal::parse_annex_b(&v.data) {
+                        d.decode_nal(&nal)?;
+                    }
+                    got_video |= d.flush().is_some();
+                }
                 let tone: [i16; 960] = std::array::from_fn(|j| {
                     ((j as f32 * std::f32::consts::TAU / 96.).sin() * 12000.) as i16
                 });
@@ -256,7 +301,7 @@ mod tests {
                 if out.iter().any(|v| v.unsigned_abs() > 100) {
                     reply += 1;
                 }
-                if audible >= 5 && reply >= 5 {
+                if audible >= 5 && reply >= 5 && got_video {
                     a.set_muted(true);
                     a.tick(time + 20);
                     for s in a.drain_signaling() {
@@ -269,6 +314,7 @@ mod tests {
         }
         ensure!(a.is_connected() && b.is_connected(), "ICE / DTLS");
         ensure!(audible >= 5 && reply >= 5, "Opus / SRTP");
+        ensure!(got_video, "H264 over SRTP");
         Ok(())
     }
 }

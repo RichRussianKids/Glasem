@@ -1,6 +1,8 @@
 mod audio;
+mod group;
 mod media;
 mod panel;
+mod video;
 
 use crate::network::Event;
 use anyhow::{Context, Result, bail, ensure};
@@ -18,7 +20,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use zeroize::Zeroizing;
 
 pub enum Command {
-    Start(i64, PeerRef),
+    Join(i64, e::InputGroupCall),
+    Start(i64, PeerRef, bool),
+    Camera(i64, bool),
     Accept(i64),
     Mute(i64, bool),
     End(i64),
@@ -36,6 +40,7 @@ pub enum Phase {
 }
 #[derive(Clone)]
 pub struct View {
+    screen: Option<video::Screen>,
     peer: i64,
     pub(crate) id: i64,
     phase: Phase,
@@ -44,6 +49,7 @@ pub struct View {
     emoji: String,
 }
 struct Active {
+    group: Option<group::Group>,
     view: View,
     hash: i64,
     since: Instant,
@@ -95,7 +101,7 @@ async fn params(client: &Client) -> Result<(tl::types::messages::DhConfig, Zeroi
 }
 
 impl Active {
-    fn new(peer: i64, id: i64, hash: i64, offer: Option<Vec<u8>>) -> Self {
+    fn new(peer: i64, id: i64, hash: i64, offer: Option<Vec<u8>>, video: bool) -> Self {
         let outgoing = offer.is_none();
         let phase = if outgoing {
             Phase::Dialing
@@ -104,6 +110,7 @@ impl Active {
         };
         Self {
             view: View {
+                screen: video.then(video::Screen::default),
                 peer,
                 id,
                 phase,
@@ -115,6 +122,7 @@ impl Active {
             since: Instant::now(),
             offer,
             outgoing,
+            group: None,
             session: None,
             early: vec![],
             media: None,
@@ -133,7 +141,11 @@ impl Active {
                 g: dh.g as u32,
             },
             &secret,
-            CallMedia::Audio,
+            if self.view.screen.is_some() {
+                CallMedia::Video
+            } else {
+                CallMedia::Audio
+            },
         )?;
         let CallAction::RequestCall {
             g_a_hash,
@@ -146,7 +158,7 @@ impl Active {
         let e::phone::PhoneCall::Call(res) = client
             .invoke(&phone::RequestCall {
                 user_id: (&peer).into(),
-                video: false,
+                video: self.view.screen.is_some(),
                 protocol: protocol(),
                 g_a_hash: g_a_hash.to_vec(),
                 random_id,
@@ -179,7 +191,11 @@ impl Active {
             },
             hash,
             &secret,
-            CallMedia::Audio,
+            if self.view.screen.is_some() {
+                CallMedia::Video
+            } else {
+                CallMedia::Audio
+            },
         )?;
         let CallAction::AcceptCall { g_b, .. } = session.accept()? else {
             bail!("Вызов недоступен")
@@ -243,7 +259,9 @@ impl Active {
             }
             Call::Call(pc) if self.media.is_none() => {
                 ensure!(
-                    pc.id == self.view.id && !pc.video && supports(&pc.protocol),
+                    pc.id == self.view.id
+                        && pc.video == self.view.screen.is_some()
+                        && supports(&pc.protocol),
                     "Несовместимая версия звонка"
                 );
                 ensure!(
@@ -267,8 +285,14 @@ impl Active {
                     .emojis
                     .map(|v| v.join("  "))
                     .unwrap_or_default();
-                let mut media =
-                    media::Media::new(client.clone(), pc, key, self.outgoing, self.view.muted)?;
+                let mut media = media::Media::new(
+                    client.clone(),
+                    pc,
+                    key,
+                    self.outgoing,
+                    self.view.muted,
+                    self.view.screen.as_ref(),
+                )?;
                 for data in self.early.drain(..) {
                     media.receive(&data)?;
                 }
@@ -284,6 +308,14 @@ impl Active {
     fn pump(&mut self) -> Result<bool> {
         if let Some(media) = &mut self.media {
             let online = media.pump()?;
+            if media.failed
+                && let Some(s) = &mut self.view.screen
+                && !s.failed
+            {
+                s.failed = true;
+                s.camera = false;
+                return Ok(true);
+            }
             if online && self.view.phase != Phase::Talking {
                 self.view.started.get_or_insert_with(Instant::now);
                 self.view.phase = Phase::Talking;
@@ -302,10 +334,11 @@ impl Active {
         Ok(false)
     }
     fn discard(&self, client: Client, reason: End) {
-        if self.view.id == 0 {
+        if self.view.id == 0 || self.view.peer < 0 {
             return;
         }
         let peer = self.peer();
+        let video = self.view.screen.is_some();
         let duration = self
             .view
             .started
@@ -313,7 +346,7 @@ impl Active {
         tokio::spawn(async move {
             let _ = client
                 .invoke(&phone::DiscardCall {
-                    video: false,
+                    video,
                     peer,
                     duration,
                     reason,
@@ -348,14 +381,29 @@ impl Controller {
     }
     async fn command(&mut self, cmd: Command) -> Result<()> {
         match cmd {
+            Command::Join(peer, call) if peer < 0 && self.active.is_none() => {
+                let e::InputGroupCall::Call(ref room) = call else {
+                    bail!("Нет ID встречи")
+                };
+                let mut a = Active::new(peer, room.id, 0, None, false);
+                a.view.phase = Phase::Connecting;
+                a.view.muted = true;
+                self.active = Some(a);
+                self.emit("");
+                let group = group::Group::join(self.client.clone(), call).await?;
+                let active = self.active.as_mut().unwrap();
+                active.group = Some(group);
+                active.view.phase = Phase::Talking;
+                active.view.started = Some(Instant::now());
+            }
             Command::Incoming(enabled) => {
                 self.incoming = enabled;
                 return Ok(());
             }
-            Command::Start(id, peer)
+            Command::Start(id, peer, video)
                 if self.active.is_none() && id > 0 && peer.id.bare_id() == Some(id) =>
             {
-                self.active = Some(Active::new(id, 0, 0, None));
+                self.active = Some(Active::new(id, 0, 0, None, video));
                 self.emit("");
                 self.active
                     .as_mut()
@@ -367,7 +415,6 @@ impl Controller {
                 if let Call::Requested(r) = *call {
                     if !self.incoming
                         || self.active.is_some()
-                        || r.video
                         || !supports(&r.protocol)
                         || r.g_a_hash.len() != 32
                         || !(-5..=45)
@@ -375,7 +422,8 @@ impl Controller {
                     {
                         return Ok(());
                     }
-                    let active = Active::new(r.admin_id, r.id, r.access_hash, Some(r.g_a_hash));
+                    let active =
+                        Active::new(r.admin_id, r.id, r.access_hash, Some(r.g_a_hash), r.video);
                     let peer = active.peer();
                     self.active = Some(active);
                     let client = self.client.clone();
@@ -421,6 +469,15 @@ impl Controller {
                         }
                         return Ok(());
                     }
+                    Command::Camera(id, on)
+                        if id == a.view.id && a.view.phase == Phase::Talking =>
+                    {
+                        if let (Some(m), Some(screen)) = (&mut a.media, &mut a.view.screen) {
+                            m.camera(on);
+                            screen.camera = on;
+                            screen.failed = false;
+                        }
+                    }
                     Command::Accept(id) if a.view.id == id && a.view.phase == Phase::Incoming => {
                         a.view.phase = Phase::Connecting;
                         a.since = Instant::now();
@@ -437,6 +494,9 @@ impl Controller {
                         return Ok(());
                     }
                     Command::Mute(id, off) if id == a.view.id => {
+                        if let Some(group) = &mut a.group {
+                            group.mute(off).await?;
+                        }
                         a.view.muted = off;
                         if let Some(media) = &mut a.media {
                             media.mute(off);
@@ -473,7 +533,13 @@ pub async fn run(
                 tokio::time::timeout(Duration::from_secs(16),actor.command(cmd)).await.unwrap_or_else(|_|Err(anyhow::anyhow!("Telegram не ответил")))
             }
             _=timer.tick(),if actor.active.is_some()=>{
-                match actor.active.as_mut().unwrap().pump(){
+                let a=actor.active.as_mut().unwrap();
+                let progress=if let Some(group)=&mut a.group{
+                    tokio::time::timeout(Duration::from_secs(6),group.pump()).await.unwrap_or_else(|_| Err(anyhow::anyhow!("Потеряно соединение с группой"))).map(|muted|{
+                        let changed=a.view.muted!=muted;a.view.muted=muted;changed
+                    })
+                }else{a.pump()};
+                match progress{
                     Ok(true)=>{actor.emit("");Ok(())}
                     Ok(false)=>Ok(()),
                     Err(err)=>Err(err)
@@ -494,6 +560,7 @@ pub fn preview(peer: i64, incoming: bool) -> View {
     View {
         peer,
         id: 42,
+        screen: None,
         phase: if incoming {
             Phase::Incoming
         } else {

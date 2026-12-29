@@ -224,6 +224,7 @@ impl Glasem {
         let mut edit = None;
         let mut repeat = None;
         let mut action = None;
+        let mut forward = None;
         let mut hide = None;
         CentralPanel::default()
             .frame(Frame::NONE.inner_margin(Margin::symmetric(inset, 6)))
@@ -429,17 +430,39 @@ impl Glasem {
                                             },
                                         );
                                     });
-                                ui.interact(
+                                let bubble_response = ui.interact(
                                     body.response.rect,
                                     Id::new(("menu", id, m.id)),
                                     Sense::click(),
-                                )
-                                .context_menu(|ui| {
-                                    if !demo && !m.deleted {
-                                        ui.add_enabled_ui(self.pending.is_none(), |ui| {
+                                );
+                                Popup::context_menu(&bubble_response)
+                                    .frame(Frame::NONE)
+                                    .show(|ui| {
+                                        present::popup(
+                                            ui,
+                                            (
+                                                self.prefs.menu_color,
+                                                self.prefs.menu_alpha,
+                                                self.prefs.menu_blur,
+                                            ),
+                                            |ui| {
+                                                if !demo && !m.deleted {
+                                                    ui.add_enabled_ui(self.pending.is_none(), |ui| {
                                             use network::Action;
+                                            if ui.button("↗     Переслать").clicked(){
+                                                forward=Some(m.id);
+                                                ui.close();
+                                            }
+                                            if let Some(name)=&m.filename && ui.button("▤     Копировать имя файла").clicked(){
+                                                ctx.copy_text(name.clone());ui.close();
+                                            }
+                                            ui.menu_button("A     Перевести",|ui|{
+                                                for (lang,name) in [("ru","Русский"),("en","English"),("uk","Українська"),("de","Deutsch"),("es","Español")]{
+                                                    if ui.button(name).clicked(){action=Some((m.id,Action::Translate(lang)));ui.close();}
+                                                }
+                                            });
                                             if self.prefs.show_reactions(&chat) {
-                                                ui.menu_button("Реакция", |ui| {
+                                                ui.menu_button("♡     Реакция", |ui| {
                                                     ui.horizontal(|ui| {
                                                         for emoji in
                                                             ["👍", "❤", "🔥", "😁", "👏", "👎"]
@@ -467,7 +490,7 @@ impl Glasem {
                                                 });
                                             }
                                             if !chat.own_dialog
-                                                && ui.button("В Избранное").clicked()
+                                                && ui.button("☆     В Избранное").clicked()
                                             {
                                                 action = Some((m.id, Action::Save));
                                                 ui.close();
@@ -489,61 +512,84 @@ impl Glasem {
                                                 },
                                             );
                                         });
-                                    }
-                                    if ui
-                                        .button("Скрыть до перезапуска")
-                                        .on_hover_text("Только в этой переписке на экране")
-                                        .clicked()
-                                    {
-                                        hide = Some(m.id);
-                                        ui.close();
-                                    }
-                                    if ui.button("Копировать").clicked() {
-                                        ctx.copy_text(m.text.clone());
-                                        ui.close();
-                                    }
-                                    if ui.button("Копировать ID сообщения").clicked()
-                                    {
-                                        ctx.copy_text(m.id.to_string());
-                                        ui.close();
-                                    }
-                                    if let Some(edits) = self.account.archive.edits(id, m.id) {
-                                        ui.menu_button("История правок", |ui| {
-                                            ui.set_max_width(320.);
-                                            ScrollArea::vertical().max_height(280.).show(
-                                                ui,
-                                                |ui| {
-                                                    for (index, text) in
-                                                        edits.iter().enumerate().rev()
-                                                    {
-                                                        ui.weak(format!("Версия {}", index + 1));
-                                                        ui.add(Label::new(text.as_str()).wrap());
-                                                        ui.separator();
-                                                    }
-                                                },
-                                            );
-                                        });
-                                    }
-                                    if m.deleted {
-                                        return;
-                                    }
-                                    if !chat.channel
-                                        && m.retainable
-                                        && ui.button("Повторить в черновике").clicked()
-                                    {
-                                        repeat = Some(m.text.clone());
-                                        ui.close();
-                                    }
-                                    if !chat.channel && ui.button("Ответить").clicked() {
-                                        reply = Some(m.id);
-                                        ui.close();
-                                    }
-                                    if m.own && !m.photo && ui.button("Изменить").clicked()
-                                    {
-                                        edit = Some((m.id, m.text.clone()));
-                                        ui.close();
-                                    }
-                                });
+                                                }
+                                                if ui
+                                                    .button("Скрыть до перезапуска")
+                                                    .on_hover_text(
+                                                        "Только в этой переписке на экране",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    hide = Some(m.id);
+                                                    ui.close();
+                                                }
+                                                if ui.button("▣     Копировать").clicked()
+                                                {
+                                                    ctx.copy_text(m.text.clone());
+                                                    ui.close();
+                                                }
+                                                if ui.button("#     Копировать ID").clicked()
+                                                {
+                                                    ctx.copy_text(m.id.to_string());
+                                                    ui.close();
+                                                }
+                                                if let Some(edits) =
+                                                    self.account.archive.edits(id, m.id)
+                                                {
+                                                    ui.menu_button(
+                                                        "История правок",
+                                                        |ui| {
+                                                            ui.set_max_width(320.);
+                                                            ScrollArea::vertical()
+                                                                .max_height(280.)
+                                                                .show(ui, |ui| {
+                                                                    for (index, text) in edits
+                                                                        .iter()
+                                                                        .enumerate()
+                                                                        .rev()
+                                                                    {
+                                                                        ui.weak(format!(
+                                                                            "Версия {}",
+                                                                            index + 1
+                                                                        ));
+                                                                        ui.add(
+                                                                            Label::new(
+                                                                                text.as_str(),
+                                                                            )
+                                                                            .wrap(),
+                                                                        );
+                                                                        ui.separator();
+                                                                    }
+                                                                });
+                                                        },
+                                                    );
+                                                }
+                                                if m.deleted {
+                                                    return;
+                                                }
+                                                if !chat.channel
+                                                    && m.retainable
+                                                    && ui.button("Повторить в черновике").clicked()
+                                                {
+                                                    repeat = Some(m.text.clone());
+                                                    ui.close();
+                                                }
+                                                if !chat.channel
+                                                    && ui.button("↩     Ответить").clicked()
+                                                {
+                                                    reply = Some(m.id);
+                                                    ui.close();
+                                                }
+                                                if m.own
+                                                    && !m.photo
+                                                    && ui.button("✎     Изменить").clicked()
+                                                {
+                                                    edit = Some((m.id, m.text.clone()));
+                                                    ui.close();
+                                                }
+                                            },
+                                        );
+                                    });
                             });
                         }
                         if day.is_empty() {
@@ -568,6 +614,9 @@ impl Glasem {
             } else {
                 self.error = "Сначала завершите редактирование.".into();
             }
+        }
+        if let Some(mid) = forward {
+            self.account.forward = Some((id, mid, String::new(), None));
         }
         if let Some(mid) = hide {
             self.account.hidden.insert((id, mid));
@@ -726,6 +775,90 @@ impl Glasem {
         });
         if submit {
             self.send(id);
+        }
+    }
+}
+
+impl Glasem {
+    pub fn message_panels(&mut self, ctx: &Context) {
+        let frame = Frame::NONE
+            .inner_margin(17)
+            .corner_radius(18)
+            .fill(tint(22, 25, 34, 252))
+            .stroke(Stroke::new(1_f32, white(24)));
+        if let Some(text) = &self.account.translation {
+            let mut open = true;
+            Window::new("Перевод Telegram")
+                .frame(frame)
+                .collapsible(false)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.set_width(325.);
+                    ScrollArea::vertical().max_height(280.).show(ui, |ui| {
+                        ui.label(text);
+                    });
+                    if ui.button("Скопировать").clicked() {
+                        ctx.copy_text(text.clone());
+                    }
+                });
+            if !open {
+                self.account.translation = None;
+            }
+        }
+        if let Some((id, mid, mut q, mut selected)) = self.account.forward.take() {
+            let mut open = true;
+            let mut send = None;
+            Window::new("Переслать сообщение")
+                .frame(frame)
+                .collapsible(false)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.set_width(314.);
+                    if let Some(c) = self.account.chats.iter().find(|c| Some(c.id) == selected) {
+                        ui.label("Получатель");
+                        ui.strong(&c.name);
+                        if !c.username.is_empty() {
+                            ui.weak(format!("@{}", c.username));
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("Назад").clicked() {
+                                selected = None;
+                            }
+                            if ui
+                                .add_enabled(self.pending.is_none(), Button::new("Отправить"))
+                                .clicked()
+                            {
+                                send = Some(c.id);
+                            }
+                        });
+                    } else {
+                        ui.add(TextEdit::singleline(&mut q).hint_text("Найти чат"));
+                        let query = q.to_lowercase();
+                        ScrollArea::vertical().max_height(330.).show(ui, |ui| {
+                            for c in
+                                self.account.chats.iter().filter(|c| {
+                                    !c.channel && c.name.to_lowercase().contains(&query)
+                                })
+                            {
+                                if ui
+                                    .add_sized([300., 34.], Button::new(&c.name).truncate())
+                                    .clicked()
+                                {
+                                    selected = Some(c.id);
+                                }
+                            }
+                        });
+                    }
+                });
+            if let Some(dest) = send {
+                self.request(Request::MessageAction(
+                    id,
+                    mid,
+                    network::Action::Forward(dest),
+                ));
+            } else if open {
+                self.account.forward = Some((id, mid, q, selected));
+            }
         }
     }
 }

@@ -20,51 +20,78 @@ impl Glasem {
     }
     fn menu(&mut self, ui: &mut Ui) {
         ui.visuals_mut().button_frame = false;
-        let menu = ui.menu_button(RichText::new("   ").size(18.), |ui| {
-            ui.set_min_width(202.);
-            ui.strong("Glasem");
-            ui.separator();
-            if self.account.stage == Stage::Chats && ui.button("Обновить чаты").clicked()
-            {
-                self.refresh();
-                ui.close();
-            }
-            if ui.button("Оформление").clicked() {
-                self.settings = true;
-                self.tab = 0;
-                ui.close();
-            }
-            if ui.button("Функции AyuGram").clicked() {
-                self.settings = true;
-                self.tab = 1;
-                ui.close();
-            }
-            if ui
-                .checkbox(&mut self.prefs.ghost, "Режим призрака")
-                .changed()
-            {
-                self.save_prefs();
-            }
-            if ui.button("Избранное").clicked() {
-                if let Some(c) = self.account.chats.iter().find(|c| c.own_dialog) {
-                    self.select(c.id);
-                } else {
-                    self.error = "Избранное не загружено. Загрузите ещё чаты.".into();
-                }
-                ui.close();
-            }
-            if ui.button("Архив").clicked() {
-                self.account.filter = 5;
-                ui.close();
-            }
-            ui.separator();
-            if ui.button("Аккаунт и обновления").clicked() {
-                self.tab = 2;
-                self.settings = true;
-                ui.close();
-            }
+        let menu = ui.add(Button::new("   ").min_size(vec2(34., 32.)).frame(false));
+        let popup = Popup::menu(&menu);
+        #[cfg(feature = "preview")]
+        let popup = if self.ticks / 12 == 15 {
+            popup.open(true)
+        } else {
+            popup
+        };
+        popup.frame(Frame::NONE).show(|ui| {
+            present::popup(
+                ui,
+                (
+                    self.prefs.menu_color,
+                    self.prefs.menu_alpha,
+                    self.prefs.menu_blur,
+                ),
+                |ui| {
+                    self.identity(ui, false);
+                    ui.separator();
+                    let count = self.account.chats.iter().filter(|c| c.archived).count();
+                    if ui.button("☆     Избранное").clicked() {
+                        if let Some(chat) = self.account.chats.iter().find(|c| c.own_dialog) {
+                            self.select(chat.id);
+                        } else {
+                            self.error = "Избранное пока не загружено".into();
+                        }
+                        ui.close();
+                    }
+                    if ui.button(format!("▣     Архив   ·   {count}")).clicked() {
+                        self.account.filter = 5;
+                        self.account.query.clear();
+                        ui.close();
+                    }
+                    for (n, title) in [
+                        (4, "♙     Контакты"),
+                        (5, "☎     Звонки"),
+                        (6, "▤     Папки чатов"),
+                        (3, "⚙     Настройки"),
+                        (1, "◈     AyuGram"),
+                    ] {
+                        if ui.button(title).clicked() {
+                            self.open_settings(n);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if ui
+                        .checkbox(&mut self.prefs.ghost, "Режим призрака")
+                        .changed()
+                    {
+                        self.save_prefs();
+                    }
+                    ui.menu_button("•••     Ещё", |ui| {
+                        if ui.button("Оформление").clicked() {
+                            self.open_settings(0);
+                            ui.close();
+                        }
+                        if ui.button("Аккаунт и обновления").clicked() {
+                            self.open_settings(2);
+                            ui.close();
+                        }
+                        if self.account.stage == Stage::Chats
+                            && ui.button("Обновить чаты").clicked()
+                        {
+                            self.refresh();
+                            ui.close();
+                        }
+                    });
+                },
+            );
         });
-        let c = menu.response.rect.center();
+        let c = menu.rect.center();
         for y in [-5., 0., 5.] {
             ui.painter().line_segment(
                 [c + vec2(-8., y), c + vec2(8., y)],

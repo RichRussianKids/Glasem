@@ -133,30 +133,39 @@ impl Audio {
         self.input.lock().unwrap().clear();
     }
     pub fn pump(&mut self, tg: &mut TgCallsSession, now: u64) -> Result<()> {
+        while let Some(samples) = self.take_frame()? {
+            tg.push_mic_pcm(&samples, now)?;
+        }
+        if self.output.lock().unwrap().len() < self.out_rate as usize / 50 {
+            let mut out = [0; FRAME];
+            tg.pull_speaker_pcm(&mut out, now);
+            self.play_frame(out);
+        }
+        Ok(())
+    }
+    pub fn take_frame(&mut self) -> Result<Option<[i16; FRAME]>> {
         if self.failed.load(Ordering::Acquire) {
             bail!("Устройство звука отключено")
         }
         let mut samples = [0i16; FRAME];
-        loop {
-            let mut queue = self.input.lock().unwrap();
-            if queue.len() < FRAME {
-                break;
-            }
-            for (dst, s) in samples.iter_mut().zip(queue.drain(..FRAME)) {
-                *dst = s;
-            }
-            drop(queue);
-            tg.push_mic_pcm(&samples, now)?;
+        let mut queue = self.input.lock().unwrap();
+        if queue.len() < FRAME {
+            return Ok(None);
         }
-        if self.output.lock().unwrap().len() < self.out_rate as usize / 50 {
-            tg.pull_speaker_pcm(&mut samples, now);
-            let mut queue = self.output.lock().unwrap();
-            for s in samples {
-                self.convert
-                    .push(s as f32, RATE, self.out_rate, |v| queue.push_back(v as i16));
-            }
+        for (dst, s) in samples.iter_mut().zip(queue.drain(..FRAME)) {
+            *dst = s;
         }
-        Ok(())
+        Ok(Some(samples))
+    }
+    pub fn play_frame(&mut self, samples: [i16; FRAME]) {
+        let mut queue = self.output.lock().unwrap();
+        if queue.len() > self.out_rate as usize / 10 {
+            return;
+        }
+        for s in samples {
+            self.convert
+                .push(s as f32, RATE, self.out_rate, |v| queue.push_back(v as i16));
+        }
     }
 }
 

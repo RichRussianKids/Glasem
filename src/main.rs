@@ -4,6 +4,7 @@ mod archive;
 mod art;
 mod backdrop;
 mod calls;
+mod emoji;
 mod folders;
 mod gallery;
 mod layout;
@@ -11,6 +12,7 @@ mod model;
 mod network;
 mod present;
 mod profile;
+mod settings;
 mod storage;
 mod thread;
 mod updater;
@@ -86,11 +88,18 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    translation: Option<String>,
+    forward: Option<(i64, i32, String, Option<i64>)>,
+    devices: Option<Vec<(String, String)>>,
+    settings_search: String,
+    player: Option<gallery::Player>,
     hidden: std::collections::HashSet<(i64, i32)>,
     notice: Option<(Instant, &'static str)>,
     voice: Option<calls::Control>,
     call: Option<calls::View>,
     dial: Option<Chat>,
+    video_texture: Option<TextureHandle>,
+    dial_video: bool,
     call_notice: Option<(Instant, String)>,
     profile: Option<profile::Card>,
     manual_unread: Option<i64>,
@@ -118,6 +127,7 @@ struct Account {
     revealed: std::collections::HashSet<i64>,
 }
 struct Glasem {
+    emoji: emoji::Emoji,
     glass: wallpaper::Glass,
     updater: updater::Updater,
     compact: bool,
@@ -154,6 +164,7 @@ impl Glasem {
             glass: Default::default(),
             updater: Default::default(),
             compact: false,
+            emoji: Default::default(),
             system_blur: Default::default(),
             tab: 0,
             link: start(cc.egui_ctx.clone(), prefs.ghost),
@@ -280,6 +291,8 @@ impl Glasem {
                 self.pending = None;
             }
             match event {
+                Event::Translation(text) => self.account.translation = Some(text),
+                Event::Devices(rows) => self.account.devices = Some(rows),
                 Event::Updated(id, mid, action, row) => {
                     if let Some(old) = self
                         .account
@@ -299,6 +312,8 @@ impl Glasem {
                         Instant::now(),
                         match action {
                             network::Action::Save => "Отправлено в Избранное",
+                            network::Action::Forward(_) => "Сообщение переслано",
+                            network::Action::Translate(_) => "Готово",
                             network::Action::Pin(true) => "Сообщение закреплено",
                             network::Action::Pin(false) => "Сообщение откреплено",
                             network::Action::Reaction(Some(_)) => "Реакция отправлена",
@@ -311,6 +326,13 @@ impl Glasem {
                     self.account.voice = Some(tx);
                 }
                 Event::Voice(call, message) => self.voice_event(ctx, call, message),
+                Event::Audio(data, title) => match gallery::Player::new(data, title) {
+                    Ok(player) => self.account.player = Some(player),
+                    Err(_) => {
+                        self.error =
+                            "Не удалось воспроизвести запись. Проверьте формат и устройство.".into()
+                    }
+                },
                 Event::Downloaded => {
                     if let Some(c) = self.account.profile.as_mut() {
                         c.saved = true;
@@ -335,6 +357,16 @@ impl Glasem {
                 Event::Changed(id, change) => {
                     if let Some(chat) = self.account.chats.iter_mut().find(|c| c.id == id) {
                         match change {
+                            profile::Change::Schedule | profile::Change::Reminder(..) => {
+                                if let Some(c) =
+                                    self.account.profile.as_mut().filter(|c| c.chat.id == id)
+                                {
+                                    c.details = None;
+                                    let _ = self.link.tx.send(Request::Profile(id));
+                                }
+                                self.account.notice =
+                                    Some((Instant::now(), "Настройки встречи обновлены"));
+                            }
                             profile::Change::Mute(muted) => chat.muted = muted,
                             profile::Change::Name(first, last) => {
                                 if let Some(card) =
@@ -708,6 +740,9 @@ impl eframe::App for Glasem {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Comma)) {
             self.settings = !self.settings;
+            if self.settings {
+                self.tab = 3;
+            }
         }
         if !ctx.input(|i| i.pointer.any_down()) {
             let zoom = self.prefs.zoom.clamp(70, 130) as f32 / 100.;
@@ -741,6 +776,47 @@ impl eframe::App for Glasem {
             .show_separator_line(false)
             .frame(Frame::NONE.inner_margin(Margin::symmetric(8, 2)))
             .show(ctx, |ui| self.title(ui));
+        if self.account.call.is_some()
+            && let Some(p) = &self.account.player
+        {
+            p.sink.pause();
+        }
+        if let Some(player) = &self.account.player {
+            let mut stop = player.sink.empty();
+            TopBottomPanel::top("player")
+                .frame(Frame::NONE.fill(tint(16, 23, 36, 232)).inner_margin(6))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button("Закрыть").clicked() {
+                            stop = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                self.account.call.is_none(),
+                                Button::new(if player.sink.is_paused() {
+                                    "Продолжить"
+                                } else {
+                                    "Пауза"
+                                }),
+                            )
+                            .clicked()
+                        {
+                            if player.sink.is_paused() {
+                                player.sink.play()
+                            } else {
+                                player.sink.pause()
+                            }
+                        }
+                        let sec = player.sink.get_pos().as_secs();
+                        ui.colored_label(MINT, format!("{}:{:02}", sec / 60, sec % 60));
+                        ui.add(Label::new(&player.title).truncate());
+                    });
+                });
+            if stop {
+                self.account.player = None;
+            }
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
         if !self.error.is_empty() {
             TopBottomPanel::bottom("error")
                 .frame(Frame::NONE.fill(tint(110, 40, 52, 234)).inner_margin(10))
@@ -765,6 +841,7 @@ impl eframe::App for Glasem {
             self.preferences(ctx);
         }
         self.call_panel(ctx);
+        self.message_panels(ctx);
         if let Some((at, text)) = self.account.notice {
             if at.elapsed().as_secs() < 3 {
                 Area::new(Id::new("notice"))
@@ -796,6 +873,7 @@ impl eframe::App for Glasem {
             self.prefs.curve as f32,
             ctx.pixels_per_point(),
         );
+        self.emoji.paint(ctx);
         present::schedule(ctx, frame, rect);
         if split {
             return;
@@ -835,13 +913,31 @@ fn pagination_and_refresh() {
 impl Glasem {
     fn preview(&mut self, ctx: &Context) {
         let n = self.ticks / 12;
-        if n >= 14 {
+        if n >= 19 {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
         self.prefs.layout = LayoutMode::ALL[n.min(5)].0;
         self.settings = (6..9).contains(&n);
-        if n >= 12 {
+        if n >= 14 {
+            self.account.call = None;
+            self.settings = n == 14;
+            self.prefs.layout = LayoutMode::Glasem;
+            if n >= 16 {
+                if self.account.profile.is_none() {
+                    self.open_profile(&self.account.chats[3].clone());
+                }
+                if let Some(card) = &mut self.account.profile {
+                    card.expanded = true;
+                    card.tab = [
+                        gallery::Tab::Files,
+                        gallery::Tab::Links,
+                        gallery::Tab::Music,
+                    ][n - 16];
+                    card.items = gallery::samples(card.tab);
+                }
+            }
+        } else if n >= 12 {
             self.account.profile = None;
             self.prefs.layout = LayoutMode::Glasem;
             self.account.call = Some(calls::preview(self.account.chats[0].id, n == 12));
@@ -860,7 +956,7 @@ impl Glasem {
                 i32::MAX,
             ));
         }
-        self.tab = n.saturating_sub(6);
+        self.tab = if n == 14 { 3 } else { n.saturating_sub(6) };
         if self.ticks % 12 == 9 {
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
         }
@@ -895,6 +991,7 @@ impl Glasem {
 #[cfg(test)]
 fn test_app() -> Glasem {
     Glasem {
+        emoji: Default::default(),
         link: Link {
             tx: tokio::sync::mpsc::unbounded_channel().0,
             rx: std::sync::mpsc::channel().1,
