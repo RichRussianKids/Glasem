@@ -1824,7 +1824,7 @@ dependencies = [
 
 [[package]]
 name = "glasem"
-version = "0.6.0-beta.8"
+version = "0.6.0-beta.9"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

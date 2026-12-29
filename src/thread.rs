@@ -116,7 +116,7 @@ impl Glasem {
                         };
                     }
                     ui.visuals_mut().button_frame = false;
-                    ui.menu_button(RichText::new("⋮").size(23.), |ui| {
+                    dots(ui, |ui| {
                         if ui.button("Профиль").clicked() {
                             self.open_profile(&chat);
                             ui.close();
@@ -199,12 +199,13 @@ impl Glasem {
                 if let Some(q) = &mut self.account.find {
                     ui.add(
                         TextEdit::singleline(q)
+                            .id(Id::new("thread-find"))
                             .hint_text("Поиск по загруженной истории")
                             .desired_width(f32::INFINITY),
                     );
                 }
             });
-        if !chat.channel {
+        if chat.writable() {
             TopBottomPanel::bottom("compose")
                 .show_separator_line(false)
                 .resizable(false)
@@ -214,13 +215,13 @@ impl Glasem {
                     top: 12,
                     bottom: 40,
                 }))
-                .show(ctx, |ui| self.composer(ui, id));
+                .show(ctx, |ui| self.composer(ui, id, chat.channel));
         }
         let query = self.account.find.clone().unwrap_or_default().to_lowercase();
         let demo = self.account.stage == Stage::Demo;
         let mut photo = None;
         let mut destination = None;
-        let mut enlarge = None;
+
         let mut earlier = None;
         let mut reply = None;
         let mut edit = None;
@@ -294,7 +295,8 @@ impl Glasem {
                                 ui.add_space(6.);
                             }
                             let width = (ui.available_width() * 0.68).min(540.);
-                            let layout = if m.own {
+                            let right=chat.right_aligned(m.own);
+                            let layout = if right {
                                 Layout::right_to_left(Align::Min)
                             } else {
                                 Layout::left_to_right(Align::Min)
@@ -302,9 +304,9 @@ impl Glasem {
                             ui.with_layout(layout, |ui| {
                                 let fill = if m.deleted && self.prefs.dim_deleted {
                                     tint(32, 32, 38, 92)
-                                } else if m.own && classic {
+                                } else if right && classic {
                                     tint(130, 105, 227, 245)
-                                } else if m.own {
+                                } else if right {
                                     tint(24, 50, 72, 152)
                                 } else {
                                     tint(5, 11, 20, 121)
@@ -317,7 +319,7 @@ impl Glasem {
                                     .inner_margin(Margin::symmetric(10, 5))
                                     .show(ui, |ui| {
                                         ui.with_layout(
-                                            Layout::top_down(if m.own {
+                                            Layout::top_down(if right {
                                                 Align::Max
                                             } else {
                                                 Align::Min
@@ -464,11 +466,7 @@ impl Glasem {
                                 );
                                 if bubble_response.clicked() {
                                     if hovered_photo {
-                                        if let Some(img) = self.account.photos.get(&(id, m.id)) {
-                                            enlarge = Some(img.clone());
-                                        } else {
-                                            photo = Some(m.id);
-                                        }
+                                        photo=Some(m.id);
                                     } else if hovered_link.is_some() {
                                         destination = hovered_link;
                                     }
@@ -515,7 +513,7 @@ impl Glasem {
                                                     }
                                                     ui.separator();
                                                 }
-                                                if !m.deleted && !chat.channel && row(ui, "reply", "Ответить").clicked() {
+                                                if !m.deleted && chat.writable() && row(ui, "reply", "Ответить").clicked() {
                                                     reply = Some(m.id);
                                                     ui.close();
                                                 }
@@ -571,7 +569,7 @@ impl Glasem {
                                                         );
                                                     });
                                                 }
-                                                if !m.deleted && !chat.channel && m.own && !m.photo && row(ui, "edit", "Изменить").clicked()
+                                                if !m.deleted && chat.writable() && (m.own || chat.edit_messages) && !m.photo && row(ui, "edit", "Изменить").clicked()
                                                 {
                                                     edit = Some((m.id, m.text.clone()));
                                                     ui.close();
@@ -596,7 +594,7 @@ impl Glasem {
                                                         ui.close();
                                                     }
                                                     if !m.deleted
-                                                        && !chat.channel
+                                                        && chat.writable()
                                                         && m.retainable
                                                         && row(ui, "edit", "Повторить в черновике").clicked()
                                                     {
@@ -636,27 +634,6 @@ impl Glasem {
                 _ => {}
             }
         }
-        if enlarge.is_some() {
-            self.account.viewer = enlarge;
-        }
-        if let Some(img) = &self.account.viewer {
-            let mut open = true;
-            Window::new("Фото")
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
-                    ui.add(
-                        Image::new(img)
-                            .max_size(ctx.content_rect().size() * 0.8)
-                            .corner_radius(10),
-                    );
-                });
-            if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
-                self.account.viewer = None;
-            }
-        }
         if let Some(text) = repeat {
             let d = self.account.drafts.entry(id).or_default();
             if d.edit.is_none() {
@@ -681,7 +658,7 @@ impl Glasem {
             self.request(Request::History(id, mid, false));
         }
         if let Some(mid) = photo {
-            self.request(Request::Photo(id, mid));
+            self.open_photo(id, mid);
         }
         if let Some(mid) = reply {
             let d = self.account.drafts.entry(id).or_default();
@@ -700,7 +677,7 @@ impl Glasem {
         }
     }
 
-    fn composer(&mut self, ui: &mut Ui, id: i64) {
+    fn composer(&mut self, ui: &mut Ui, id: i64, channel: bool) {
         let draft = self.account.drafts.entry(id).or_default();
         let busy = matches!(self.pending, Some(Request::Send(..)));
         let mut submit = false;
@@ -773,7 +750,11 @@ impl Glasem {
                                         .margin(Margin::symmetric(3, 8))
                                         .frame(false)
                                         .font(font(16., false))
-                                        .hint_text("Сообщение…"),
+                                        .hint_text(if channel {
+                                            "Публикация…"
+                                        } else {
+                                            "Сообщение…"
+                                        }),
                                 );
                             });
                         let (r, response) =
@@ -890,7 +871,7 @@ impl Glasem {
                         ScrollArea::vertical().max_height(330.).show(ui, |ui| {
                             for c in
                                 self.account.chats.iter().filter(|c| {
-                                    !c.channel && c.name.to_lowercase().contains(&query)
+                                    c.writable() && c.name.to_lowercase().contains(&query)
                                 })
                             {
                                 if ui

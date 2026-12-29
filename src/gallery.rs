@@ -5,6 +5,8 @@ use grammers_session::types::PeerRef;
 pub enum Tab {
     #[default]
     Media,
+    Photos,
+    Videos,
     Saved,
     Files,
     Links,
@@ -13,6 +15,81 @@ pub enum Tab {
     Gif,
 }
 pub const PAGE: usize = 12;
+pub const SAVED: [(Tab, &str, &str); 7] = [
+    (Tab::Photos, "photo", "Фотографии"),
+    (Tab::Videos, "video", "Видео"),
+    (Tab::Files, "file", "Файлы"),
+    (Tab::Music, "music", "Аудиофайлы"),
+    (Tab::Links, "link", "Ссылки"),
+    (Tab::Voice, "mic", "Голосовые сообщения"),
+    (Tab::Gif, "gif", "GIF"),
+];
+impl Tab {
+    pub fn grid(self) -> bool {
+        matches!(self, Self::Media | Self::Photos | Self::Videos)
+    }
+    fn filter(self) -> tl::enums::MessagesFilter {
+        use tl::enums::MessagesFilter as F;
+        match self {
+            Self::Photos => F::InputMessagesFilterPhotos,
+            Self::Videos => F::InputMessagesFilterVideo,
+            Self::Media => F::InputMessagesFilterPhotoVideo,
+            Self::Files => F::InputMessagesFilterDocument,
+            Self::Music => F::InputMessagesFilterMusic,
+            Self::Voice => F::InputMessagesFilterVoice,
+            Self::Gif => F::InputMessagesFilterGif,
+            Self::Links => F::InputMessagesFilterUrl,
+            Self::Saved => F::InputMessagesFilterEmpty,
+        }
+    }
+}
+#[derive(Default)]
+pub struct Counts {
+    pub chats: Option<i32>,
+    pub values: [Option<i32>; 7],
+}
+pub async fn counts(client: &Client) -> Counts {
+    use tl::enums::{
+        InputPeer,
+        messages::{SavedDialogs, SearchCounter},
+    };
+    use tl::functions::messages::{GetSavedDialogs, GetSearchCounters};
+    let mut result = Counts::default();
+    if let Ok(rows) = client
+        .invoke(&GetSearchCounters {
+            peer: InputPeer::PeerSelf,
+            saved_peer_id: None,
+            top_msg_id: None,
+            filters: SAVED.iter().map(|(tab, ..)| tab.filter()).collect(),
+        })
+        .await
+    {
+        for SearchCounter::Counter(row) in rows {
+            if let Some(i) = SAVED.iter().position(|(t, ..)| {
+                std::mem::discriminant(&t.filter()) == std::mem::discriminant(&row.filter)
+            }) {
+                result.values[i] = Some(row.count);
+            }
+        }
+    }
+    result.chats = match client
+        .invoke(&GetSavedDialogs {
+            exclude_pinned: false,
+            parent_peer: None,
+            offset_date: 0,
+            offset_id: 0,
+            offset_peer: InputPeer::Empty,
+            limit: 1,
+            hash: 0,
+        })
+        .await
+    {
+        Ok(SavedDialogs::Slice(r)) => Some(r.count),
+        Ok(SavedDialogs::Dialogs(r)) => Some(r.dialogs.len() as i32),
+        _ => None,
+    };
+    result
+}
 pub struct Item {
     pub total: Option<usize>,
     pub filename: Option<String>,
@@ -33,7 +110,7 @@ pub async fn load(
     offset: i32,
     ctx: &Context,
 ) -> anyhow::Result<Vec<Item>> {
-    use tl::enums::{MessagesFilter as F, messages::Messages};
+    use tl::enums::messages::Messages;
     let mut list = Vec::new();
     let mut total = None;
     if tab == Tab::Saved {
@@ -67,15 +144,7 @@ pub async fn load(
             }
         }
     } else {
-        let filter = match tab {
-            Tab::Media => F::InputMessagesFilterPhotoVideo,
-            Tab::Files => F::InputMessagesFilterDocument,
-            Tab::Music => F::InputMessagesFilterMusic,
-            Tab::Voice => F::InputMessagesFilterVoice,
-            Tab::Gif => F::InputMessagesFilterGif,
-            Tab::Links => F::InputMessagesFilterUrl,
-            _ => unreachable!(),
-        };
+        let filter = tab.filter();
         let mut it = client
             .search_messages(peer)
             .filter(filter)
@@ -131,9 +200,11 @@ pub async fn load(
         }
 
         let mut video = false;
-        let photo = matches!(media, Some(Media::Photo(_)));
+        let photo = matches!(&media, Some(Media::Photo(p)) if p.ttl_seconds().is_none())
+            || (tab == Tab::Files
+                && matches!(&media,Some(Media::Document(d)) if d.raw.ttl_seconds.is_none() && matches!(d.mime_type(),Some("image/png"|"image/jpeg"|"image/webp"))));
         let thumbs = match media {
-            Some(Media::Photo(p)) => p.thumbs(),
+            Some(Media::Photo(p)) if !p.is_spoiler() && p.ttl_seconds().is_none() => p.thumbs(),
             Some(Media::WebPage(w)) if tab == Tab::Links => {
                 if let tl::enums::WebPage::Page(p) = w.raw.webpage {
                     if let Ok(link) = url::Url::parse(&p.url)
@@ -187,7 +258,11 @@ pub async fn load(
                 if !name.is_empty() {
                     text = format!("{name}\n{text}");
                 }
-                d.thumbs()
+                if d.is_spoiler() || d.raw.ttl_seconds.is_some() {
+                    vec![]
+                } else {
+                    d.thumbs()
+                }
             }
             _ => vec![],
         };
@@ -282,10 +357,6 @@ pub fn tile(ui: &mut Ui, item: &Item, tab: Tab) -> Response {
         .unwrap_or_default();
     let badge = if link {
         item.name.chars().take(1).collect::<String>().to_uppercase()
-    } else if audio {
-        "♫".into()
-    } else if tab == Tab::Saved {
-        "★".into()
     } else {
         snippet(&ext, 4)
     };
@@ -299,15 +370,19 @@ pub fn tile(ui: &mut Ui, item: &Item, tab: Tab) -> Response {
         Image::new(t).corner_radius(8).paint_at(ui, icon);
     } else {
         p.rect_filled(icon, if audio { 20 } else { 8 }, color);
-        label(
-            &p,
-            point,
-            Align2::CENTER_CENTER,
-            badge,
-            if link || audio { 21. } else { 13. },
-            true,
-            INK,
-        );
+        if audio || tab == Tab::Saved {
+            glyph(&p, point, if audio { "play" } else { "save" }, INK);
+        } else {
+            label(
+                &p,
+                point,
+                Align2::CENTER_CENTER,
+                badge,
+                if link || audio { 21. } else { 13. },
+                true,
+                INK,
+            );
+        }
     }
     let left = r.left() + 55.;
     let y = r.top() + 9.;

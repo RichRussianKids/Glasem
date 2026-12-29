@@ -151,6 +151,29 @@ pub struct Chat {
     pub unread: i32,
     pub group: bool,
     pub channel: bool,
+    pub post_messages: bool,
+    pub edit_messages: bool,
+}
+impl Chat {
+    pub fn writable(&self) -> bool {
+        !self.channel || self.post_messages
+    }
+    pub fn right_aligned(&self, own: bool) -> bool {
+        own && !self.channel
+    }
+}
+#[test]
+fn channel_permissions_and_alignment() {
+    let mut c = Chat {
+        channel: true,
+        ..Default::default()
+    };
+    assert!(!c.writable());
+    c.edit_messages = true;
+    assert!(!c.writable());
+    c.post_messages = true;
+    assert!(c.writable() && !c.right_aligned(true));
+    assert!(Chat::default().right_aligned(true));
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Bubble {

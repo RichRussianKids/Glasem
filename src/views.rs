@@ -529,17 +529,16 @@ impl Glasem {
                         continue;
                     }
                     let p = ui.painter();
-                    if active || response.hovered() {
-                        p.rect_filled(
-                            r,
-                            15,
-                            if active {
-                                tint(5, 14, 29, 86)
-                            } else {
-                                white(16)
-                            },
-                        );
-                    }
+                    let anim =
+                        ui.ctx()
+                            .animate_bool_with_time(response.id.with(chat.id), active, 0.18);
+                    let hover = ui.ctx().animate_bool_with_time(
+                        response.id.with("hover"),
+                        response.hovered(),
+                        0.12,
+                    );
+                    p.rect_filled(r, 15, tint(5, 14, 29, (anim * 96.) as u8));
+                    p.rect_filled(r, 15, white((hover * 18.) as u8));
                     Popup::context_menu(&response)
                         .frame(Frame::NONE)
                         .show(|ui| {

@@ -187,6 +187,7 @@ async fn room(client: &Client, call: Option<tl::enums::InputGroupCall>) -> Optio
 }
 #[derive(Default)]
 pub struct Card {
+    pub counts: Option<gallery::Counts>,
     pub expanded: bool,
     pub saved: bool,
     pub tab: Tab,
@@ -265,7 +266,18 @@ impl Glasem {
         } else {
             None
         };
+        if c.own_dialog && self.account.stage == Stage::Chats {
+            let _ = self.link.tx.send(Request::SavedCounts(c.id));
+        }
         self.account.profile = Some(Card {
+            counts: if c.own_dialog && self.account.stage == Stage::Demo {
+                Some(gallery::Counts {
+                    chats: Some(21),
+                    values: [3041, 1456, 2054, 452, 1642, 1106, 92].map(Some),
+                })
+            } else {
+                None
+            },
             chat: c.clone(),
             details,
             more: self.account.stage == Stage::Chats,
@@ -287,6 +299,37 @@ fn statuses() {
     c.bot = true;
     assert_eq!(c.subtitle(), "Бот");
 }
+fn action_tile(ui: &mut Ui, kind: &str, title: &str, enabled: bool) -> Response {
+    let (r, response) = ui.allocate_exact_size(
+        vec2(105., 60.),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id, enabled && response.hovered(), 0.14);
+    let p = ui.painter();
+    p.rect_filled(r, 14, white((14. + t * 20.) as u8));
+    let color = if enabled { INK } else { white(105) };
+    glyph(p, r.center() - vec2(0., 9.), kind, color);
+    label(
+        p,
+        r.center() + vec2(0., 13.),
+        Align2::CENTER_CENTER,
+        title,
+        13.,
+        true,
+        color,
+    );
+    if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
 fn block() -> Frame {
     Frame::NONE
         .fill(white(12))
@@ -300,15 +343,7 @@ fn row(ui: &mut Ui, kind: &str, value: &str, icon: &str, color: Color32) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(30.), Sense::hover());
         ui.painter().rect_filled(r, 9, color);
-        label(
-            ui.painter(),
-            r.center(),
-            Align2::CENTER_CENTER,
-            icon,
-            17.,
-            true,
-            INK,
-        );
+        glyph(ui.painter(), r.center(), icon, INK);
         ui.vertical(|ui| {
             ui.set_width((ui.available_width() - 4.).max(60.));
             ui.spacing_mut().item_spacing.y = 0.;
@@ -363,6 +398,7 @@ impl Glasem {
         let ready = live && self.pending.is_none();
         let mut open = true;
         let mut goto = false;
+        let mut photo = None;
         let mut find = false;
         let phone = if !c.phone.is_empty() && c.phone.bytes().all(|b| b.is_ascii_digit()) {
             format!("+{}", c.phone)
@@ -386,13 +422,46 @@ impl Glasem {
             )
             .show(ctx, |ui| {
                 ui.set_width(340.);
+                if c.own_dialog && !card.expanded{
+                    ui.horizontal(|ui|{
+                        ui.vertical(|ui|{
+                            ui.label(RichText::new("Избранное").font(font(17.,true)));
+                            if let Some(n)=card.counts.as_ref().and_then(|c|c.chats){ui.label(RichText::new(format!("Чатов  ·  {n}")).color(DIM));}
+                            else if card.counts.is_none(){ui.spinner();}
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center),|ui|{if icon(ui,"close","Закрыть",false){open=false;}});
+                    });
+                    ui.add_space(9.);
+                    ui.spacing_mut().item_spacing.y=2.;
+                    for (i,(tab,symbol,name)) in gallery::SAVED.into_iter().enumerate(){
+                        let (r,response)=ui.allocate_exact_size(vec2(ui.available_width(),43.),Sense::click());
+                        let t=ctx.animate_bool_with_time(response.id,response.hovered(),0.13);
+                        let p=ui.painter();
+                        p.rect_filled(r,10,white((t*22.) as u8));
+                        let center=r.left_center();
+                        glyph(p,center+vec2(23.,0.),symbol,INK);
+                        label(p,center+vec2(54.+3.*t,0.),Align2::LEFT_CENTER,name,15.,false,INK);
+                        if let Some(n)=card.counts.as_ref().and_then(|c|c.values[i]){
+                            label(p,r.right_center()-vec2(38.,0.),Align2::RIGHT_CENTER,n,14.,false,DIM);
+                        }
+                        glyph(p,r.right_center()-vec2(16.,0.),"right",white(124));
+                        if response.on_hover_cursor(CursorIcon::PointingHand).clicked(){
+                            card.tab=tab;card.expanded=true;card.items.clear();card.busy=false;card.more=live;card.failed=false;card.selected=None;card.saved=false;
+                        }
+                    }
+                    if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_none)) && ui.button("Обновить счётчики").clicked(){
+                        card.counts=None;let _=self.link.tx.send(Request::SavedCounts(id));
+                    }
+                    return;
+                }
                 ui.horizontal(|ui| {
                     if icon(ui, "close", "Закрыть", false) {
                         open = false;
                     }
                     if card.expanded{
-                        if ui.button("←  Профиль").clicked(){card.expanded=false;card.selected=None;}
-                        ui.add(Label::new(RichText::new(&c.name).strong()).truncate());
+                        if icon(ui,"left","Назад",false){card.expanded=false;card.selected=None;return;}
+                        let title=if c.own_dialog{gallery::SAVED.iter().find(|r|r.0==card.tab).map(|r|r.2).unwrap_or(&c.name)}else{&c.name};
+                        ui.add(Label::new(RichText::new(title).strong()).truncate());
                         return;
                     }
                     ui.label(
@@ -407,7 +476,7 @@ impl Glasem {
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.visuals_mut().button_frame = false;
-                        ui.menu_button(RichText::new("⋮").size(23.), |ui| {
+                        dots(ui,|ui| {
                             if ui.button("Копировать ID").clicked() {
                                 ctx.copy_text(id.to_string());
                                 ui.close();
@@ -423,11 +492,7 @@ impl Glasem {
                                 ui.close();
                             }
                         });
-                        if user
-                            && ui
-                                .button(RichText::new("✎").size(21.))
-                                .on_hover_text("Редактировать контакт")
-                                .clicked()
+                        if user && icon(ui,"edit","Редактировать контакт",card.edit.is_some())
                         {
                             card.edit = if card.edit.is_none() {
                                 Some((c.name.clone(), String::new()))
@@ -459,42 +524,15 @@ impl Glasem {
                         });
                         ui.add_space(6.);
                         ui.horizontal(|ui| {
-                            let button = |s: &str| {
-                                Button::new(RichText::new(s).size(13.5))
-                                    .min_size(vec2(105., 48.))
-                                    .fill(white(14))
-                                    .corner_radius(14)
-                            };
-                            if ui
-                                .add_enabled(self.callable(&c), button("Звонок"))
-                                .on_hover_text("Голосовой звонок Telegram")
-                                .on_disabled_hover_text("Звонок недоступен")
-                                .clicked()
-                            {
-                                self.account.dial = Some(c.clone());
-                                open = false;
+                            if action_tile(ui,"phone","Звонок",self.callable(&c)).clicked(){
+                                self.account.dial=Some(c.clone());open=false;
                             }
-                            if ui
-                                .add_enabled(
-                                    ready,
-                                    button(if c.muted {
-                                        "Вкл. звук"
-                                    } else {
-                                        "Без звука"
-                                    }),
-                                )
-                                .clicked()
-                            {
-                                self.request(Request::Change(id, Change::Mute(!c.muted)));
+                            if action_tile(ui,if c.muted{"muted"}else{"bell"},if c.muted{"Вкл. звук"}else{"Без звука"},ready).clicked(){
+                                self.request(Request::Change(id,Change::Mute(!c.muted)));
                             }
-                            eframe::egui::containers::menu::MenuButton::from_button(button(
-                                "•••  Ещё",
-                            ))
-                            .ui(ui, |ui| {
-                                if ui
-                                    .add_enabled(
-                                        self.pending.is_none(),
-                                        Button::new("Перейти в чат"),
+                            let extra=action_tile(ui,"more","Ещё",true);
+                            Popup::menu(&extra).show(|ui|{
+                                if ui.add_enabled(self.pending.is_none(),Button::new("Перейти в чат"),
                                     )
                                     .clicked()
                                 {
@@ -557,7 +595,7 @@ impl Glasem {
                             ui.set_width(310.);
                             let blue = Color32::from_rgb(39, 146, 224);
                             let green = Color32::from_rgb(43, 165, 102);
-                            row(ui, "Телефон", &phone, "☎", green);
+                            row(ui, "Телефон", &phone, "phone", green);
                             if !c.username.is_empty() {
                                 ui.horizontal(|ui| {
                                     ui.allocate_ui(vec2(260., 39.), |ui| {
@@ -565,11 +603,11 @@ impl Glasem {
                                             ui,
                                             "Имя пользователя",
                                             &format!("@{}", c.username),
-                                            "@",
+                                            "user",
                                             blue,
                                         )
                                     });
-                                    if ui.button("QR").on_hover_text("QR-код профиля").clicked()
+                                    if icon(ui,"qr","QR-код профиля",card.qr)
                                     {
                                         card.qr = !card.qr;
                                     }
@@ -612,7 +650,7 @@ impl Glasem {
                                             if ui.button("Создать встречу").clicked(){self.request(Request::Change(id,Change::Schedule));ui.close();}
                                         });
                                     }
-                                    row(ui, "Местоположение", &info.address, "⌖", green);
+                                    row(ui, "Местоположение", &info.address, "location", green);
                                     if let Some(n) = info.count {
                                         ui.label(format!(
                                             "{} · {n}",
@@ -634,7 +672,7 @@ impl Glasem {
                         });
                         }
                         if let Some(n)=card.items.first().and_then(|item|item.total){ui.weak(format!("Всего · {n}"));}
-                        ScrollArea::horizontal()
+                        if !c.own_dialog{ScrollArea::horizontal()
                             .id_salt("gallery-tabs")
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
@@ -679,17 +717,18 @@ impl Glasem {
                                     }
                                 });
                             });
-                        if let Some(i) = card.selected
+                        }
+if let Some(i) = card.selected
                             && let Some(item) = card.items.get(i)
                         {
-                            if ui.button("‹  Назад к списку").clicked() {
+                            if icon(ui,"left","Назад к списку",false) {
                                 card.selected = None;
                             }
                             if let Some(img) = self
                                 .account
                                 .photos
                                 .get(&(id, item.id))
-                                .filter(|_| card.tab == Tab::Media)
+                                .filter(|_| card.tab.grid())
                                 .or(item.image.as_ref())
                             {
                                 ui.add(
@@ -715,7 +754,7 @@ impl Glasem {
                                 && ui
                                     .add_enabled(
                                         ready && self.account.call.is_none(),
-                                        Button::new("▶  Воспроизвести"),
+                                        Button::new("Воспроизвести"),
                                     )
                                     .clicked()
                             {
@@ -723,7 +762,7 @@ impl Glasem {
                             }
                             if matches!(
                                 card.tab,
-                                Tab::Files | Tab::Media | Tab::Music | Tab::Voice | Tab::Gif
+                                Tab::Files | Tab::Media | Tab::Photos | Tab::Videos | Tab::Music | Tab::Voice | Tab::Gif
                             ) && ui
                                 .add_enabled(ready, Button::new("Сохранить файл…"))
                                 .clicked()
@@ -744,7 +783,7 @@ impl Glasem {
                             }
                         } else {
                             let mut clicked = None;
-                            if card.tab == Tab::Media {
+                            if card.tab.grid() {
                                 Grid::new(("gallery", id))
                                     .num_columns(3)
                                     .spacing([3., 3.])
@@ -769,15 +808,7 @@ impl Glasem {
                                                 );
                                             }
                                             if item.video {
-                                                label(
-                                                    ui.painter(),
-                                                    r.left_bottom() + vec2(8., -10.),
-                                                    Align2::LEFT_CENTER,
-                                                    "▶",
-                                                    16.,
-                                                    true,
-                                                    INK,
-                                                );
+                                                glyph(ui.painter(),r.left_bottom()+vec2(14.,-14.),"play",INK);
                                             }
                                             if resp
                                                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -801,12 +832,9 @@ impl Glasem {
                                 card.saved = false;
                                 card.selected = Some(i);
                                 let item = &card.items[i];
-                                if item.photo
-                                    && card.tab == Tab::Media
-                                    && ready
-                                    && !self.account.photos.contains_key(&(id, item.id))
-                                {
-                                    self.request(Request::Photo(id, item.id));
+                                if item.photo && ready{
+                                    card.selected=None;
+                                    photo=Some(item.id);
                                 }
                             }
                             if card.failed {
@@ -817,7 +845,7 @@ impl Glasem {
                             } else if card.busy {
                                 ui.spinner();
                             } else if card.more
-                                && (card.items.is_empty() || ui.button("Показать ещё").clicked())
+                                && (card.items.is_empty() || ui.is_rect_visible(ui.available_rect_before_wrap().with_max_y(ui.cursor().top()+20.)))
                             {
                                 card.busy = self
                                     .link
@@ -848,6 +876,9 @@ impl Glasem {
         }
         if open {
             self.account.profile = Some(card);
+            if let Some(mid) = photo {
+                self.open_photo(id, mid);
+            }
         } else if live {
             let _ = self.link.tx.send(Request::Gallery(0, Tab::Media, 0));
         }

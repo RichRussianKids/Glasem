@@ -131,10 +131,40 @@ pub fn icon(ui: &mut Ui, kind: &str, tip: &str, on: bool) -> bool {
     let (r, response) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
     let p = ui.painter();
     let c = r.center();
-    if on || response.hovered() {
-        p.rect_filled(r, 11, white(24));
-    }
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id, on || response.hovered(), 0.14);
+    p.rect_filled(r, 11, white((t * 28.) as u8));
     let col = if on { MINT } else { INK };
+    glyph(p, c, kind, col);
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(tip)
+        .clicked()
+}
+
+pub fn glyph(p: &Painter, c: Pos2, kind: &str, col: Color32) {
+    let pt = |x, y| c + vec2(x, y);
+    let st = Stroke::new(1.65_f32, col);
+    let path = |pts: &[(f32, f32)]| {
+        p.line(pts.iter().map(|&(x, y)| pt(x, y)).collect(), st);
+    };
+    let rect = |x, y, w, h, r: u8| {
+        p.rect_stroke(
+            Rect::from_min_size(pt(x, y), vec2(w, h)),
+            r,
+            st,
+            StrokeKind::Middle,
+        );
+    };
+    let arc = |a: f32, b: f32, r: f32| {
+        p.line(
+            (0..=32)
+                .map(|i| c + Vec2::angled(a + (b - a) * i as f32 / 32.) * r)
+                .collect(),
+            st,
+        );
+    };
     let stroke = Stroke::new(1.7_f32, col);
     let line = |x, y, u, v| {
         p.line_segment([c + vec2(x, y), c + vec2(u, v)], stroke);
@@ -163,6 +193,26 @@ pub fn icon(ui: &mut Ui, kind: &str, tip: &str, on: bool) -> bool {
         "search" => {
             p.circle_stroke(c - vec2(1.5, 1.5), 6., stroke);
             line(3., 3., 8., 8.);
+        }
+        "bell" | "muted" => {
+            path(&[
+                (-8., 5.),
+                (-6., 1.),
+                (-6., -3.),
+                (-5., -6.),
+                (-3., -8.),
+                (0., -9.),
+                (3., -8.),
+                (5., -6.),
+                (6., -3.),
+                (6., 1.),
+                (8., 5.),
+                (-8., 5.),
+            ]);
+            path(&[(-2., 8.), (0., 9.), (2., 8.)]);
+            if kind == "muted" {
+                line(-9., -9., 9., 9.);
+            }
         }
         "phone" => {
             let points = [
@@ -220,12 +270,184 @@ pub fn icon(ui: &mut Ui, kind: &str, tip: &str, on: bool) -> bool {
             line(5., -5., 5., -9.);
             line(5., -5., 1., -5.);
         }
+        "photo" => {
+            rect(-9., -8., 18., 16., 4);
+            p.circle_filled(pt(4., -3.), 1.6, col);
+            path(&[(-9., 4.), (-4., -1.), (1., 4.), (5., 1.), (9., 5.)]);
+        }
+        "video" => {
+            rect(-10., -7., 13., 14., 3);
+            path(&[(3., -2.), (9., -6.), (9., 6.), (3., 2.)]);
+        }
+        "file" => {
+            path(&[
+                (-7., -9.),
+                (2., -9.),
+                (7., -4.),
+                (7., 9.),
+                (-7., 9.),
+                (-7., -9.),
+            ]);
+            path(&[(1., -9.), (1., -3.), (7., -3.)]);
+        }
+        "folder" => {
+            path(&[
+                (-9., -7.),
+                (-3., -7.),
+                (0., -4.),
+                (9., -4.),
+                (9., 7.),
+                (-9., 7.),
+                (-9., -7.),
+            ]);
+            line(-9., -1., 9., -1.);
+        }
+        "save" => path(&[
+            (-6., 9.),
+            (-6., -9.),
+            (6., -9.),
+            (6., 9.),
+            (0., 4.),
+            (-6., 9.),
+        ]),
+        "archive" => {
+            rect(-9., -8., 18., 5., 1);
+            rect(-8., -3., 16., 11., 2);
+            line(-3., 1., 3., 1.);
+        }
+        "mic" => {
+            rect(-4., -10., 8., 13., 4);
+            arc(0., std::f32::consts::PI, 7.);
+            line(0., 7., 0., 10.);
+        }
+        "music" => {
+            arc(std::f32::consts::PI, std::f32::consts::TAU, 8.);
+            rect(-8., 0., 5., 8., 2);
+            rect(3., 0., 5., 8., 2);
+        }
+        "play" => {
+            p.add(Shape::convex_polygon(
+                vec![pt(-5., -7.), pt(-5., 7.), pt(7., 0.)],
+                col,
+                Stroke::NONE,
+            ));
+        }
+        "link" => {
+            let v = Vec2::angled(-std::f32::consts::FRAC_PI_4);
+            for d in [-1., 1.] {
+                let side = v * d;
+                let normal = side.rot90();
+                let base = c + side * 6.;
+                let mut pts = vec![base - side * 5. - normal * 4.];
+                pts.extend((0..=20).map(|i| {
+                    let a = std::f32::consts::PI * i as f32 / 20.;
+                    base + side * a.sin() * 4. - normal * a.cos() * 4.
+                }));
+                pts.push(base - side * 5. + normal * 4.);
+                p.line(pts, st);
+            }
+            line(-3., 3., 3., -3.);
+        }
+        "gif" => {
+            rect(-11., -8., 22., 16., 4);
+            path(&[
+                (-3., -3.),
+                (-7., -3.),
+                (-7., 3.),
+                (-3., 3.),
+                (-3., 0.),
+                (-5., 0.),
+            ]);
+            line(0., -3., 0., 3.);
+            path(&[(3., 3.), (3., -3.), (7., -3.)]);
+            line(3., 0., 6., 0.);
+        }
+        "left" | "right" => {
+            let d = if kind == "right" { 1. } else { -1. };
+            path(&[(-3. * d, -7.), (4. * d, 0.), (-3. * d, 7.)]);
+        }
+        "location" => {
+            p.circle_stroke(pt(0., -2.), 3., st);
+            path(&[
+                (0., 10.),
+                (-6., 2.),
+                (-7., -3.),
+                (-5., -7.),
+                (0., -9.),
+                (5., -7.),
+                (7., -3.),
+                (6., 2.),
+                (0., 10.),
+            ]);
+        }
+        "user" => {
+            p.circle_stroke(pt(0., -5.), 4., st);
+            path(&[
+                (-8., 8.),
+                (-8., 6.),
+                (-6., 3.),
+                (-3., 2.),
+                (3., 2.),
+                (6., 3.),
+                (8., 6.),
+                (8., 8.),
+            ]);
+        }
+        "device" => {
+            rect(-9., -8., 18., 13., 2);
+            line(0., 5., 0., 9.);
+            line(-5., 9., 5., 9.);
+        }
+        "edit" => {
+            path(&[
+                (-8., 8.),
+                (-7., 3.),
+                (5., -9.),
+                (9., -5.),
+                (-3., 7.),
+                (-8., 8.),
+            ]);
+            line(2., -6., 6., -2.);
+        }
+        "more" => {
+            for y in [-6., 0., 6.] {
+                p.circle_filled(pt(0., y), 1.7, col);
+            }
+        }
+        "qr" => {
+            for (x, y) in [(-8., -8.), (2., -8.), (-8., 2.)] {
+                rect(x, y, 6., 6., 1);
+            }
+            path(&[(2., 7.), (2., 2.), (7., 2.)]);
+            line(6., 6., 8., 8.);
+        }
+        "rotate" => {
+            arc(-2.35, 2.7, 8.);
+            path(&[(-6., -10.), (-6., -5.), (-1., -5.)]);
+        }
+        "download" => {
+            line(0., -9., 0., 3.);
+            path(&[(-5., -2.), (0., 3.), (5., -2.)]);
+            path(&[(-8., 4.), (-8., 8.), (8., 8.), (8., 4.)]);
+        }
+        "shrink" => line(-7., 0., 7., 0.),
+        "palette" => {
+            arc(0., 5.2, 9.);
+            path(&[(9., 0.), (5., 0.), (3., -2.), (4., -8.)]);
+            for (x, y) in [(-4., -3.), (-4., 3.), (1., 5.)] {
+                p.circle_filled(pt(x, y), 1.4, col);
+            }
+        }
         _ => {}
     }
-    response
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(tip)
-        .clicked()
+}
+pub fn dots(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    let (r, response) = ui.allocate_exact_size(Vec2::splat(34.), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(r, 10, white(23));
+    }
+    glyph(ui.painter(), r.center(), "more", INK);
+    Popup::menu(&response).show(content);
 }
 
 pub fn landscape(ui: &mut Ui, width: f32) {

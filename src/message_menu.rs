@@ -21,6 +21,13 @@ fn draw(response: &Response, kind: &str) {
         .with_clip_rect(response.rect);
     let center = response.rect.left_center() + vec2(18., 0.);
     let col = if response.hovered() { MINT } else { DIM };
+    if matches!(
+        kind,
+        "archive" | "user" | "phone" | "folder" | "settings" | "ghost" | "more"
+    ) {
+        crate::art::glyph(&p, center, kind, col);
+        return;
+    }
     let stroke = Stroke::new(1.55_f32, col);
     let point = |x: f32, y: f32| center + vec2(x, y);
     let path = |points: &[(f32, f32)]| {

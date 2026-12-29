@@ -20,7 +20,7 @@ impl Glasem {
     }
     fn menu(&mut self, ui: &mut Ui) {
         ui.visuals_mut().button_frame = false;
-        let menu = ui.add(Button::new("   ").min_size(vec2(34., 32.)).frame(false));
+        let menu = ui.add(Button::new("   ").min_size(vec2(34., 34.)).frame(false));
         let popup = Popup::menu(&menu);
         #[cfg(feature = "preview")]
         let popup = if self.ticks / 12 == 15 {
@@ -40,7 +40,7 @@ impl Glasem {
                     self.identity(ui, false);
                     ui.separator();
                     let count = self.account.chats.iter().filter(|c| c.archived).count();
-                    if ui.button("☆     Избранное").clicked() {
+                    if message_menu::row(ui, "save", "Избранное").clicked() {
                         if let Some(chat) = self.account.chats.iter().find(|c| c.own_dialog) {
                             self.select(chat.id);
                         } else {
@@ -48,31 +48,44 @@ impl Glasem {
                         }
                         ui.close();
                     }
-                    if ui.button(format!("▣     Архив   ·   {count}")).clicked() {
+                    if message_menu::row(ui, "archive", &format!("Архив   ·   {count}")).clicked()
+                    {
                         self.account.filter = 5;
                         self.account.query.clear();
                         ui.close();
                     }
-                    for (n, title) in [
-                        (4, "♙     Контакты"),
-                        (5, "☎     Звонки"),
-                        (6, "▤     Папки чатов"),
-                        (3, "⚙     Настройки"),
-                        (1, "◈     AyuGram"),
+                    for (n, kind, title) in [
+                        (4, "user", "Контакты"),
+                        (5, "phone", "Звонки"),
+                        (6, "folder", "Папки чатов"),
+                        (3, "settings", "Настройки"),
+                        (1, "ghost", "AyuGram"),
                     ] {
-                        if ui.button(title).clicked() {
+                        if message_menu::row(ui, kind, title).clicked() {
                             self.open_settings(n);
                             ui.close();
                         }
                     }
                     ui.separator();
-                    if ui
-                        .checkbox(&mut self.prefs.ghost, "Режим призрака")
-                        .changed()
-                    {
+                    let ghost = message_menu::row(ui, "ghost", "Режим призрака");
+                    if ghost.clicked() {
+                        self.prefs.ghost = !self.prefs.ghost;
                         self.save_prefs();
                     }
-                    ui.menu_button("•••     Ещё", |ui| {
+                    let t = ui.ctx().animate_bool_with_time(
+                        ghost.id.with("enabled"),
+                        self.prefs.ghost,
+                        0.16,
+                    );
+                    let c = ghost.rect.right_center() - vec2(23., 0.);
+                    let p = ui.painter();
+                    p.rect_filled(
+                        Rect::from_center_size(c, vec2(34., 19.)),
+                        10,
+                        Color32::from_rgb(74, (85. + t * 114.) as u8, (102. + t * 68.) as u8),
+                    );
+                    p.circle_filled(c + vec2(-7.5 + 15. * t, 0.), 7., Color32::WHITE);
+                    message_menu::sub(ui, "more", "Ещё", |ui| {
                         if ui.button("Оформление").clicked() {
                             self.open_settings(0);
                             ui.close();
@@ -115,44 +128,52 @@ impl Glasem {
             .chain(builtins[1..].iter().copied());
         for (i, title) in choices {
             let active = self.account.filter == i;
-            let col = if active { INK } else { DIM };
+            let caption = snippet(title, if across { 18 } else { 9 });
+            let fs = if across { 14. } else { 11. };
+            let text_width = ui
+                .painter()
+                .layout_no_wrap(caption.clone(), font(fs, true), INK)
+                .size()
+                .x;
             let size = if across {
-                vec2(
-                    (title.chars().count() as f32 * 7. + 44.).clamp(74., 156.),
-                    34.,
-                )
+                vec2((text_width + 46.).clamp(62., 192.), 34.)
             } else {
                 vec2(ui.available_width(), 57.)
             };
             let (r, response) = ui.allocate_exact_size(size, Sense::click());
             if ui.is_rect_visible(r) {
                 let p = ui.painter_at(r);
-                if active || response.hovered() {
-                    p.rect_filled(r, 12, if active { white(30) } else { white(15) });
-                }
+                let progress = ui
+                    .ctx()
+                    .animate_bool_with_time(response.id.with(i), active, 0.17);
+                let hover = ui.ctx().animate_bool_with_time(
+                    response.id.with("hover"),
+                    response.hovered(),
+                    0.12,
+                );
+                let col = white((171. + progress * 84. + hover * 22.).min(255.) as u8);
+                p.rect_filled(r, 11, white((progress * 32. + hover * 13.) as u8));
                 let c = if across {
                     r.left_center() + vec2(17., 0.)
                 } else {
-                    r.center() - vec2(0., 9.)
+                    r.center() - vec2(0., 10.)
                 };
-                let w = if across { 8. } else { 11. };
-                p.rect_filled(Rect::from_center_size(c, vec2(w * 2., w * 1.35)), 3, col);
-                p.rect_filled(
-                    Rect::from_min_size(c - vec2(w, w * 0.9), vec2(w * 0.92, w * 0.55)),
-                    2,
+                glyph(
+                    &p,
+                    c,
+                    match i {
+                        1 => "user",
+                        5 => "archive",
+                        _ => "folder",
+                    },
                     col,
                 );
-                let caption = if across {
-                    snippet(title, 15)
-                } else {
-                    snippet(title, 9)
-                };
                 label(
                     &p,
                     if across {
-                        c + vec2(14., 0.)
+                        r.left_center() + vec2(34., 0.)
                     } else {
-                        c + vec2(0., 21.)
+                        c + vec2(0., 22.)
                     },
                     if across {
                         Align2::LEFT_CENTER
@@ -160,7 +181,7 @@ impl Glasem {
                         Align2::CENTER_CENTER
                     },
                     caption,
-                    if across { 13. } else { 11. },
+                    fs,
                     true,
                     col,
                 );
@@ -200,6 +221,20 @@ impl Glasem {
                     .show(ui, |ui| self.folders(ui, false));
             });
     }
+    fn folder_strip(&mut self, ui: &mut Ui, key: &str) {
+        ScrollArea::horizontal()
+            .id_salt(key)
+            .max_height(34.)
+            .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_height(34.);
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                    self.folders(ui, true)
+                });
+            });
+    }
     fn dock(&mut self, ctx: &Context, bottom: bool) {
         let panel = if bottom {
             TopBottomPanel::bottom("folders-b")
@@ -214,11 +249,7 @@ impl Glasem {
                 self.tile(ui, 6.);
                 ui.horizontal(|ui| {
                     self.menu(ui);
-                    ScrollArea::horizontal()
-                        .id_salt("folder-dock")
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| self.folders(ui, true));
-                        });
+                    self.folder_strip(ui, "folder-dock");
                 });
             });
     }
@@ -274,9 +305,7 @@ impl Glasem {
         ui.horizontal(|ui| {
             self.menu(ui);
             if !self.compact {
-                ScrollArea::horizontal().id_salt("tabs").show(ui, |ui| {
-                    ui.horizontal(|ui| self.folders(ui, true));
-                });
+                self.folder_strip(ui, "tabs");
             }
         });
     }

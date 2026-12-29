@@ -1,14 +1,14 @@
 use super::*;
 const SECTIONS: [(&str, &str, [u8; 3]); 9] = [
-    ("Оформление", "✦", [77, 158, 225]),
-    ("AyuGram", "◈", [146, 110, 220]),
-    ("Аккаунт и обновления", "↻", [83, 183, 135]),
-    ("Настройки", "⚙", [77, 129, 196]),
-    ("Контакты", "♙", [229, 147, 56]),
-    ("Звонки", "☎", [61, 180, 123]),
-    ("Папки чатов", "▤", [94, 144, 238]),
-    ("Устройства", "▣", [89, 183, 201]),
-    ("Звук и камера", "◉", [190, 112, 212]),
+    ("Оформление", "palette", [77, 158, 225]),
+    ("AyuGram", "ghost", [146, 110, 220]),
+    ("Аккаунт и обновления", "refresh", [83, 183, 135]),
+    ("Настройки", "settings", [77, 129, 196]),
+    ("Контакты", "user", [229, 147, 56]),
+    ("Звонки", "phone", [61, 180, 123]),
+    ("Папки чатов", "folder", [94, 144, 238]),
+    ("Устройства", "device", [89, 183, 201]),
+    ("Звук и камера", "music", [190, 112, 212]),
 ];
 impl Glasem {
     pub fn open_settings(&mut self, n: usize) {
@@ -115,7 +115,7 @@ impl Glasem {
                                     9,
                                     Color32::from_rgb(r, g, b),
                                 );
-                                label(p, center, Align2::CENTER_CENTER, symbol, 17., true, INK);
+                                glyph(p, center, symbol, INK);
                                 label(
                                     p,
                                     row.left_center() + vec2(51., 0.),
@@ -125,15 +125,7 @@ impl Glasem {
                                     true,
                                     INK,
                                 );
-                                label(
-                                    p,
-                                    row.right_center() - vec2(14., 0.),
-                                    Align2::RIGHT_CENTER,
-                                    "›",
-                                    20.,
-                                    false,
-                                    DIM,
-                                );
+                                glyph(p, row.right_center() - vec2(17., 0.), "right", DIM);
                                 if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                     self.open_settings(n);
                                 }
@@ -253,7 +245,7 @@ impl Glasem {
     }
     pub fn settings_header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            if self.tab != 3 && ui.button("←").clicked() {
+            if self.tab != 3 && icon(ui, "left", "Назад", false) {
                 self.open_settings(3);
             }
             ui.label(RichText::new(SECTIONS[self.tab].0).strong().size(19.));

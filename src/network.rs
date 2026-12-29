@@ -63,6 +63,7 @@ pub enum Request {
     Photo(i64, i32),
     Preview(i64, i32),
     Resolve(String),
+    SavedCounts(i64),
 }
 pub enum Event {
     Translation(String),
@@ -95,6 +96,7 @@ pub enum Event {
     Photo(i64, i32, egui::ColorImage),
     Preview(i64, i32, Option<egui::ColorImage>),
     Resolved(Box<Chat>),
+    SavedCounts(i64, crate::gallery::Counts),
     Error(String),
 }
 pub struct Link {
@@ -123,6 +125,23 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
         tokio::task::LocalSet::new().block_on(&rt, async move {
             let mut worker = Worker::default();
             while let Some(request) = requests.recv().await {
+                if let Request::SavedCounts(id) = request {
+                    if let Ok(client) = worker.client() {
+                        let events = events.clone();
+                        let ctx = ctx.clone();
+                        tokio::spawn(async move {
+                            let counts = tokio::time::timeout(
+                                Duration::from_secs(15),
+                                crate::gallery::counts(&client),
+                            )
+                            .await
+                            .unwrap_or_default();
+                            let _ = events.send(Event::SavedCounts(id, counts));
+                            ctx.request_repaint();
+                        });
+                    }
+                    continue;
+                }
                 if let Request::Preview(id, mid) = request {
                     let target = (worker.client(), worker.peer(id));
                     let events = events.clone();
@@ -462,7 +481,7 @@ impl Worker {
 
     async fn handle(&mut self, r: Request, ghost: &AtomicBool) -> Result<Event> {
         match r {
-            Request::Preview(..) => unreachable!(),
+            Request::SavedCounts(..) | Request::Preview(..) => unreachable!(),
             Request::Resolve(name) => {
                 let p = self
                     .client()?
@@ -489,6 +508,8 @@ impl Worker {
                     username: p.username().unwrap_or(&name).into(),
                     group: matches!(p, Peer::Group(_)),
                     channel: matches!(p, Peer::Channel(_)),
+                    post_messages: matches!(&p,Peer::Channel(c) if c.raw.creator||c.admin_rights().is_some_and(|r|r.post_messages)),
+                    edit_messages: matches!(&p,Peer::Channel(c) if c.raw.creator||c.admin_rights().is_some_and(|r|r.edit_messages)),
                     bot: matches!(&p,Peer::User(u) if u.is_bot()),
                     verified: matches!(&p,Peer::User(u) if u.verified()),
                     own_dialog: matches!(&p,Peer::User(u) if u.is_self()),
@@ -780,6 +801,8 @@ impl Worker {
                         unread,
                         group: matches!(d.peer(), Peer::Group(_)),
                         channel: matches!(d.peer(), Peer::Channel(_)),
+                        post_messages:matches!(d.peer(),Peer::Channel(c) if c.raw.creator||c.admin_rights().is_some_and(|r|r.post_messages)),
+                        edit_messages:matches!(d.peer(),Peer::Channel(c) if c.raw.creator||c.admin_rights().is_some_and(|r|r.edit_messages)),
                     });
                 }
                 self.cursor = more.then_some(dialogs);
@@ -899,7 +922,8 @@ impl Worker {
                 let photo = msgs
                     .first()
                     .and_then(Option::as_ref)
-                    .and_then(Message::photo)
+                    .and_then(Message::media)
+                    .filter(is_image)
                     .context("Фото недоступно")?;
                 let mut stream = client.iter_download(&photo);
                 let mut bytes = Vec::new();
@@ -917,7 +941,15 @@ impl Worker {
                 limits.max_image_height = Some(8192);
                 limits.max_alloc = Some(128 * 1024 * 1024);
                 reader.limits(limits);
-                let img = reader.decode()?.thumbnail(1200, 1000).into_rgba8();
+                let img = {
+                    let decoded = reader.decode()?;
+                    if decoded.width().max(decoded.height()) > 3072 {
+                        decoded.thumbnail(3072, 3072)
+                    } else {
+                        decoded
+                    }
+                }
+                .into_rgba8();
                 Ok(Event::Photo(
                     id,
                     mid,
@@ -931,6 +963,10 @@ impl Worker {
     }
 }
 
+fn is_image(media: &Media) -> bool {
+    matches!(media, Media::Photo(p) if p.ttl_seconds().is_none())
+        || matches!(media,Media::Document(d) if d.raw.ttl_seconds.is_none() && matches!(d.mime_type(),Some("image/png"|"image/jpeg"|"image/webp")))
+}
 async fn preview(client: Client, peer: PeerRef, mid: i32) -> Result<egui::ColorImage> {
     let rows = client.get_messages_by_id(peer, &[mid]).await?;
     let m = rows
@@ -941,12 +977,11 @@ async fn preview(client: Client, peer: PeerRef, mid: i32) -> Result<egui::ColorI
         matches!(&m.raw,tl::enums::Message::Message(raw) if raw.ttl_period.is_none()),
         "TTL"
     );
-    let photo = m.photo().context("Нет фото")?;
-    ensure!(
-        !photo.is_spoiler() && photo.ttl_seconds().is_none(),
-        "Скрытое фото"
-    );
-    let sizes = photo.thumbs();
+    let sizes = match m.media().filter(is_image) {
+        Some(Media::Photo(p)) if !p.is_spoiler() && p.ttl_seconds().is_none() => p.thumbs(),
+        Some(Media::Document(d)) if !d.is_spoiler() && d.raw.ttl_seconds.is_none() => d.thumbs(),
+        _ => bail!("Скрытое фото"),
+    };
     let thumb = sizes
         .iter()
         .filter(|s| (1..=384 * 1024).contains(&s.size()))
@@ -1150,7 +1185,7 @@ fn bubble(m: &Message) -> Bubble {
         text,
         time: date.format("%H:%M").to_string(),
         day: date.format("%d.%m.%Y").to_string(),
-        photo: m.photo().is_some(),
+        photo: m.media().as_ref().is_some_and(is_image),
         edited: m.edit_date().is_some(),
         reply: m.reply_to_message_id(),
     }
