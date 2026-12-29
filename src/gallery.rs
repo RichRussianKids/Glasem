@@ -432,6 +432,8 @@ pub struct Player {
     pub sink: rodio::Sink,
     _stream: rodio::OutputStream,
     pub title: String,
+    pub source: (i64, i32),
+    pub duration: Option<Duration>,
 }
 pub enum Track {
     Voice(Vec<f32>),
@@ -461,21 +463,30 @@ pub fn track(data: Vec<u8>) -> anyhow::Result<Track> {
     Ok(Track::Voice(samples))
 }
 impl Player {
-    pub fn new(data: Track, title: String) -> anyhow::Result<Self> {
+    pub fn new(id: i64, mid: i32, data: Track, title: String) -> anyhow::Result<Self> {
+        use rodio::Source;
         let stream = rodio::OutputStreamBuilder::open_default_stream()?;
         let sink = rodio::Sink::connect_new(stream.mixer());
-        match data {
+        let duration = match data {
             Track::Music(bytes) => {
-                sink.append(rodio::Decoder::try_from(std::io::Cursor::new(bytes))?)
+                let source = rodio::Decoder::try_from(std::io::Cursor::new(bytes))?;
+                let duration = source.total_duration();
+                sink.append(source);
+                duration
             }
             Track::Voice(samples) => {
-                sink.append(rodio::buffer::SamplesBuffer::new(1, 48000, samples))
+                let source = rodio::buffer::SamplesBuffer::new(1, 48000, samples);
+                let duration = source.total_duration();
+                sink.append(source);
+                duration
             }
-        }
+        };
         Ok(Self {
             sink,
             _stream: stream,
             title,
+            source: (id, mid),
+            duration,
         })
     }
 }

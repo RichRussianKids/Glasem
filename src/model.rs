@@ -180,6 +180,12 @@ fn channel_permissions_and_alignment() {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Bubble {
     #[serde(skip)]
+    pub entities: Vec<crate::links::Entity>,
+    #[serde(skip)]
+    pub poll: Option<Box<crate::polls::Poll>>,
+    #[serde(skip)]
+    pub audio: Option<Box<crate::audio::Audio>>,
+    #[serde(skip)]
     pub gift: Option<Box<crate::gifts::Gift>>,
     #[serde(skip)]
     pub album: Option<i64>,

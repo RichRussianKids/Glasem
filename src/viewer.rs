@@ -40,6 +40,13 @@ fn button(ui: &mut Ui, c: Pos2, k: &str, tip: &str) -> bool {
         .clicked()
 }
 impl Glasem {
+    pub fn copy_photo(&mut self, peer: i64, mid: i32) {
+        if self.pending.is_some() {
+            self.error = "Подождите завершения загрузки и повторите копирование".into();
+            return;
+        }
+        self.request(Request::CopyPhoto(peer, mid));
+    }
     pub fn open_photo(&mut self, peer: i64, mid: i32) {
         let Some(img) = self.account.photos.get(&(peer, mid)).cloned() else {
             self.account.canceled_photo = false;
@@ -75,8 +82,9 @@ impl Glasem {
                     .collect()
             } else {
                 self.account
-                    .messages
-                    .get(&peer)
+                    .browser
+                    .rows()
+                    .or_else(|| self.account.messages.get(&peer))
                     .into_iter()
                     .flatten()
                     .filter(|m| {
@@ -180,6 +188,12 @@ impl Glasem {
         }
         let mut fetch_older = false;
         let mut save = false;
+        let mut copy = ctx.input_mut(|i| {
+            i.consume_key(Modifiers::CTRL, Key::C)
+                || i.events
+                    .iter()
+                    .any(|e| matches!(e, eframe::egui::Event::Copy))
+        });
         if self.pending.is_none() {
             v.waiting = None;
         }
@@ -218,6 +232,26 @@ impl Glasem {
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
                 }
                 let base = r.right_bottom() - vec2(27., 27.);
+                copy |= button(
+                    ui,
+                    base - vec2(186., 0.),
+                    "copy",
+                    "Копировать фото · Ctrl+C",
+                );
+                if let Some((at, "Фото скопировано")) = self.account.notice
+                    && at.elapsed().as_secs() < 3
+                {
+                    label(
+                        ui.painter(),
+                        r.center_top() + vec2(0., 24.),
+                        Align2::CENTER_CENTER,
+                        "Фото скопировано",
+                        14.,
+                        true,
+                        MINT,
+                    );
+                    ctx.request_repaint_after(Duration::from_secs(3));
+                }
                 if button(ui, base, "download", "Сохранить оригинал") {
                     save = true;
                 }
@@ -341,6 +375,9 @@ impl Glasem {
                 .is_ok();
             v.older = card.busy;
         }
+        if copy && self.account.stage == Stage::Chats && v.waiting.is_none() {
+            self.copy_photo(peer, entry.mid);
+        }
         if (save || ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::S)))
             && self.pending.is_none()
             && let Some(path) = rfd::FileDialog::new()
@@ -426,4 +463,47 @@ fn arrows_and_escape_in_fullscreen() {
         }
     }
     assert!(app.account.viewer.is_none());
+}
+#[test]
+fn copy_shortcut_requests_image() {
+    let mut app = test_app();
+    app.demo();
+    app.account.stage = Stage::Chats;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.link.tx = tx;
+    let ctx = Context::default();
+    setup(&ctx);
+    app.account.messages.insert(
+        1,
+        vec![Bubble {
+            id: 8,
+            photo: true,
+            text: "Caption".into(),
+            ..Default::default()
+        }],
+    );
+    app.account.photos.insert(
+        (1, 8),
+        ctx.load_texture(
+            "sample",
+            ColorImage::filled([8, 6], INK),
+            TextureOptions::LINEAR,
+        ),
+    );
+    app.open_photo(1, 8);
+    let out = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.))),
+            events: vec![eframe::egui::Event::Copy],
+            ..Default::default()
+        },
+        |ctx| app.photo_view(ctx),
+    );
+    assert!(matches!(rx.try_recv(), Ok(Request::CopyPhoto(1, 8))));
+    assert!(
+        !out.platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, OutputCommand::CopyText(_)))
+    );
 }

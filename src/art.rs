@@ -468,6 +468,16 @@ pub fn glyph(p: &Painter, c: Pos2, kind: &str, col: Color32) {
             arc(-2.35, 2.7, 8.);
             path(&[(-6., -10.), (-6., -5.), (-1., -5.)]);
         }
+        "copy" => {
+            p.rect_stroke(
+                Rect::from_center_size(c + vec2(2., 2.), vec2(13., 15.)),
+                3,
+                stroke,
+                StrokeKind::Inside,
+            );
+            line(-8., 5., -8., -9.);
+            line(-8., -9., 5., -9.);
+        }
         "download" => {
             line(0., -9., 0., 3.);
             path(&[(-5., -2.), (0., 3.), (5., -2.)]);

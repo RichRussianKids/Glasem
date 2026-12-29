@@ -140,7 +140,7 @@ impl Surface {
                 SetWindowLongW(hwnd, GWL_EXSTYLE, style & !(WS_EX_LAYERED as i32));
                 SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED as i32);
                 if submit() == 0 {
-                    crate::backdrop::raw_accent(hwnd, true);
+                    crate::backdrop::raw_accent(hwnd, false);
                 }
             }
         }

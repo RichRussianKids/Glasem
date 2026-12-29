@@ -40,6 +40,8 @@ use std::{
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub enum Request {
+    CopyPhoto(i64, i32),
+    Browse(i64, u64, crate::browse::Mode),
     GiftMotion(
         Box<grammers_client::media::Document>,
         std::sync::mpsc::SyncSender<crate::gift_motion::Clip>,
@@ -73,6 +75,8 @@ pub enum Request {
     SavedCounts(i64),
 }
 pub enum Event {
+    Clipboard(image::RgbaImage),
+    Browse(i64, u64, Option<Vec<Bubble>>),
     Gifts(u64, Option<crate::gifts::Page>),
     ReactionIcon(i64, Option<egui::ColorImage>),
     Identity(Box<crate::profile::Details>),
@@ -81,7 +85,7 @@ pub enum Event {
     DownloadFailed(String),
     Translation(String),
     Devices(Vec<(String, String)>),
-    Audio(crate::gallery::Track, String),
+    Audio(i64, i32, crate::gallery::Track, String),
     Updated(i64, i32, Action, Option<Bubble>),
     VoiceReady(crate::calls::Control),
     Voice(Option<crate::calls::View>, String),
@@ -118,6 +122,7 @@ pub struct Link {
     pub rx: mpsc::Receiver<Event>,
 }
 pub enum Action {
+    Vote(Vec<Vec<u8>>),
     Forward(i64),
     Translate(&'static str),
     Reaction(Option<tl::enums::Reaction>),
@@ -202,6 +207,15 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
                     continue;
                 }
                 while worker.jobs.try_join_next().is_some(){}
+if let Request::Browse(id,seq,mode)=request{
+if let Some(active)=worker.browse_task.take(){active.abort();}
+let target=(worker.client(),worker.peer(id));
+let events=events.clone();let ctx=ctx.clone();
+worker.browse_task=Some(tokio::spawn(async move{
+let page=if let (Ok(c),Ok(peer))=target{tokio::time::timeout(Duration::from_secs(22),crate::browse::fetch(c,peer,mode)).await.ok().and_then(Result::ok)}else{None};
+let _=events.send(Event::Browse(id,seq,page));ctx.request_repaint();}));
+continue;
+}
 if let Request::GiftMotion(doc,tx)=request{
 if let Ok(c)=worker.client(){let ui=ctx.clone();worker.jobs.spawn(async move{let _=tokio::time::timeout(Duration::from_secs(14),crate::gift_motion::play(c,*doc,tx,ui)).await;});}
 continue;
@@ -350,6 +364,7 @@ struct Worker {
     filters: Vec<tl::enums::DialogFilter>,
     filter_time: Option<std::time::Instant>,
     avatar_tx: Option<UnboundedSender<(i64, Peer)>>,
+    browse_task: Option<tokio::task::JoinHandle<()>>,
     profile_task: Option<tokio::task::JoinHandle<()>>,
     jobs: tokio::task::JoinSet<()>,
     avatar_task: Option<tokio::task::JoinHandle<()>>,
@@ -372,6 +387,9 @@ impl Drop for Worker {
         }
         if let Some(t) = self.gallery_task.take() {
             t.abort();
+        }
+        if let Some(task) = self.browse_task.take() {
+            task.abort();
         }
         if let Some(task) = self.profile_task.take() {
             task.abort();
@@ -656,6 +674,9 @@ impl Worker {
                 let client = self.client()?;
                 let peer = self.peer(id)?;
                 match &action {
+                    Action::Vote(options) => {
+                        crate::polls::vote(client.clone(), peer, mid, options.clone()).await?
+                    }
                     Action::Forward(dest) => {
                         client
                             .forward_messages(self.peer(*dest)?, &[mid], peer)
@@ -921,7 +942,7 @@ impl Worker {
                             .collect(),
                         id,
                         name,
-                        preview: last.text,
+                        preview: crate::links::preview(&last.text,&last.entities),
                         own: last.own,
                         time: last.time,
                         unread,
@@ -1006,18 +1027,26 @@ impl Worker {
                 ensure!(media.size() == Some(data.len()), "Неполная запись");
                 let track =
                     tokio::task::spawn_blocking(move || crate::gallery::track(data)).await??;
-                Ok(Event::Audio(track, title))
+                Ok(Event::Audio(id, mid, track, title))
             }
-            Request::GiftMotion(..)
+            Request::Browse(..)
+            | Request::GiftMotion(..)
             | Request::Gifts(..)
             | Request::Download(..)
             | Request::Custom(_)
             | Request::ReactionIcon(..) => {
                 unreachable!()
             }
-            Request::Photo(id, mid) => {
+            op @ (Request::Photo(id, mid) | Request::CopyPhoto(id, mid)) => {
+                let copying = matches!(op, Request::CopyPhoto(..));
                 let client = self.client()?;
                 let msgs = client.get_messages_by_id(self.peer(id)?, &[mid]).await?;
+                if copying {
+                    ensure!(
+                        matches!(msgs.first().and_then(Option::as_ref).map(|m|&m.raw),Some(tl::enums::Message::Message(v)) if !v.noforwards && v.ttl_period.is_none()),
+                        "Копирование защищённого фото недоступно"
+                    );
+                }
                 let photo = msgs
                     .first()
                     .and_then(Option::as_ref)
@@ -1042,6 +1071,9 @@ impl Worker {
                 reader.limits(limits);
                 let img = {
                     let decoded = reader.decode()?;
+                    if copying {
+                        return Ok(Event::Clipboard(decoded.into_rgba8()));
+                    }
                     if decoded.width().max(decoded.height()) > 3072 {
                         decoded.thumbnail(3072, 3072)
                     } else {
@@ -1244,12 +1276,15 @@ fn call_history() {
     c.reason = Some(tl::enums::PhoneCallDiscardReason::Missed);
     assert_eq!(call_text(&c, false), "Звонок · Пропущенный");
 }
-fn bubble(m: &Message) -> Bubble {
+pub(crate) fn bubble(m: &Message) -> Bubble {
     let date = DateTime::from_timestamp(m.date().as_second(), 0)
         .unwrap_or_default()
         .with_timezone(&Local);
     let gift = crate::gifts::Gift::service(&m.raw);
-    let text = if let Some(g) = &gift {
+    let poll = crate::polls::parse(m);
+    let text = if let Some(p) = &poll {
+        p.question.clone()
+    } else if let Some(g) = &gift {
         g.caption()
     } else if let tl::enums::Message::Service(s) = &m.raw
         && let tl::enums::MessageAction::PhoneCall(c) = &s.action
@@ -1269,6 +1304,9 @@ fn bubble(m: &Message) -> Bubble {
         .into()
     };
     Bubble {
+        poll,
+        entities: crate::links::entities(m),
+        audio: crate::audio::parse(m),
         gift,
         album: match &m.raw {
             tl::enums::Message::Message(v) => v.grouped_id,

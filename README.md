@@ -1,8 +1,8 @@
-# Glasem Rust · 0.6.0-beta.11
+# Glasem Rust · 0.6.0-beta.12
 
 Экспериментальный клиент Telegram для Windows x64 на Rust. Интерфейс и переписка работают в одном окне. WebView, Qt и отдельный AyuGram для запуска не нужны. Это независимый проект, часть функций AyuGram ещё предстоит перенести.
 
-[Установщик и портативная версия для Windows x64](https://github.com/RichRussianKids/Glasem/releases/tag/v0.6.0-beta.11)
+[Установщик и портативная версия для Windows x64](https://github.com/RichRussianKids/Glasem/releases/tag/v0.6.0-beta.12)
 
 ## Запуск
 
@@ -11,6 +11,15 @@
 Если вы входили через Rust-альфу, клиент попробует открыть её сеанс. Для перехода с Web или Qt потребуется отдельный вход. Если сохранённого сеанса нет, Glasem сам запрашивает QR-код. Пользователю не нужно регистрировать приложение.
 
 На телефоне откройте **Telegram → Настройки → Устройства → Подключить устройство** и отсканируйте код. Если включена двухэтапная проверка, введите облачный пароль. Также доступен вход по номеру телефона. [Описание QR-входа в Telegram](https://core.telegram.org/api/qr-login).
+
+## Новое в beta.12
+
+- Живое размытие ограничено панелями во всех шести раскладках, в том числе с системным Acrylic. При ошибке Windows остаются прозрачные зазоры.
+- В меню фотографии выберите «Копировать фото» или нажмите Ctrl+C при просмотре. Подпись копируется отдельно. Для копирования клиент запрашивает изображение до 12 МБ и проверяет ограничения сохранения.
+- Ctrl+F фильтрует загруженные сообщения. Enter отправляет запрос поиска в Telegram. Можно выбрать тип вложений, свои сообщения, закрепления или опросы. Нажмите на результат или цитату, чтобы перейти к сообщению, Esc возвращает назад.
+- Поддерживаются форматирование, спойлеры и подтверждение внешних ссылок со скрытым адресом.
+- Голосовые сообщения и музыка воспроизводятся в чате. Доступны пауза, громкость и перемотка для поддерживаемых записей до 32 МБ.
+- Опросы и викторины показывают варианты и доступные результаты. Можно проголосовать и отозвать голос, когда это разрешено. Режим призрака не скрывает явно отправленный голос.
 
 ## Новое в beta.11
 
@@ -125,7 +134,7 @@ cargo build --locked --release
 
 Glasem распространяется под [GNU GPL v3](LICENSE). Правило тихой отправки и логика фильтрации адаптированы из AyuGram Desktop, © Radolyn, 2026, ревизия `b4ae06c`. См. [ayu_settings.cpp](https://github.com/AyuGram/AyuGramDesktop/blob/b4ae06c3e4b9831027c863e5dbb0a70fe8b66404/Telegram/SourceFiles/ayu/ayu_settings.cpp) и [filters_controller.cpp](https://github.com/AyuGram/AyuGramDesktop/blob/b4ae06c3e4b9831027c863e5dbb0a70fe8b66404/Telegram/SourceFiles/ayu/features/filters/filters_controller.cpp).
 
-Интерфейс использует [egui](https://github.com/emilk/egui) и [window-vibrancy](https://github.com/tauri-apps/window-vibrancy). Для подключения к Telegram используется [grammers](https://codeberg.org/Lonami/grammers).
+Интерфейс использует [egui](https://github.com/emilk/egui) и Windows Composition. Для подключения к Telegram используется [grammers](https://codeberg.org/Lonami/grammers).
 
 Голосовой модуль использует [Crangram](https://github.com/samoylenkodmitry/crangram/tree/9894c4c7ba3fa0e3d61cc094f4cabb43b5b3cc10), opus-pure и CPAL. Лицензия Crangram приведена ниже.
 

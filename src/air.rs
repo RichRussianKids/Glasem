@@ -80,7 +80,7 @@ impl Air {
         let RawWindowHandle::Win32(win) = handle.as_raw() else {
             return Err(Error::from_thread());
         };
-        let layer = Layer::new(win.hwnd.get() as _)?;
+        let layer = Layer::new(win.hwnd.get() as _, true)?;
         let hwnd = HWND(layer.back);
         let on = 1i32;
         // SAFETY: this is the current UI thread and the window lives as long as the frame.
@@ -211,13 +211,17 @@ struct Layer {
     back: Handle,
 }
 impl Layer {
-    fn new(front: Handle) -> Result<Self> {
+    fn new(front: Handle, composition: bool) -> Result<Self> {
         let null = std::ptr::null_mut();
         // A no-redirection surface hosts only the compositor tree, behind the GL client.
         let back = unsafe {
             wm::CreateWindowExW(
                 wm::WS_EX_TRANSPARENT
-                    | wm::WS_EX_NOREDIRECTIONBITMAP
+                    | if composition {
+                        wm::WS_EX_NOREDIRECTIONBITMAP
+                    } else {
+                        0
+                    }
                     | wm::WS_EX_TOOLWINDOW
                     | wm::WS_EX_NOACTIVATE,
                 windows_sys::core::w!("STATIC"),
@@ -237,7 +241,10 @@ impl Layer {
             return Err(Error::from_thread());
         }
         unsafe {
-            SetWindowSubclass(front, track, 1, back as usize);
+            if SetWindowSubclass(front, track, 1, back as usize) == 0 {
+                wm::DestroyWindow(back);
+                return Err(Error::from_thread());
+            }
         }
         Ok(Self { front, back })
     }
@@ -329,4 +336,115 @@ unsafe extern "system" fn track(
         }
         DefSubclassProc(h, msg, w, l)
     }
+}
+#[derive(Default)]
+pub struct Acrylic {
+    layer: Option<Layer>,
+    regions: Vec<[i32; 5]>,
+}
+impl Acrylic {
+    pub fn update(
+        &mut self,
+        frame: &eframe::Frame,
+        panels: &[Rect],
+        corner: f32,
+        scale: f32,
+    ) -> bool {
+        let Ok(handle) = frame.window_handle() else {
+            return false;
+        };
+        let RawWindowHandle::Win32(win) = handle.as_raw() else {
+            return false;
+        };
+        let front = win.hwnd.get() as Handle;
+        if self.layer.is_none() {
+            crate::backdrop::raw_accent(front, false);
+            self.layer = Layer::new(front, false).ok();
+            self.regions.clear();
+        }
+        let Some(layer) = self.layer.as_ref() else {
+            return false;
+        };
+        let regions = regions(panels, corner, scale);
+        if regions.is_empty() {
+            layer.sync(false);
+            return false;
+        }
+        if regions != self.regions {
+            if !clip(layer.back, &regions) || !crate::backdrop::raw_accent(layer.back, true) {
+                layer.sync(false);
+                self.regions.clear();
+                return false;
+            }
+            self.regions = regions;
+        }
+        layer.sync(true);
+        true
+    }
+}
+fn regions(panels: &[Rect], corner: f32, scale: f32) -> Vec<[i32; 5]> {
+    panels
+        .iter()
+        .filter(|r| r.is_positive())
+        .map(|r| {
+            [
+                r.left(),
+                r.top(),
+                r.right(),
+                r.bottom(),
+                2. * corner.min(r.width() / 2.).min(r.height() / 2.),
+            ]
+            .map(|v| (v * scale).round() as i32)
+        })
+        .collect()
+}
+fn clip(hwnd: Handle, regions: &[[i32; 5]]) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    // Only the auxiliary blur window is clipped. Windows owns the combined
+    // region after SetWindowRgn succeeds. The foreground stays antialiased.
+    unsafe {
+        let union = CreateRectRgn(0, 0, 0, 0);
+        if union.is_null() {
+            return false;
+        }
+        for &[x, y, r, b, d] in regions {
+            let part = if d < 2 {
+                CreateRectRgn(x, y, r, b)
+            } else {
+                CreateRoundRectRgn(x, y, r + 1, b + 1, d, d)
+            };
+            if part.is_null() {
+                DeleteObject(union);
+                return false;
+            }
+            let ok = CombineRgn(union, union, part, RGN_OR) != 0;
+            DeleteObject(part);
+            if !ok {
+                DeleteObject(union);
+                return false;
+            }
+        }
+        if SetWindowRgn(hwnd, union, 1) == 0 {
+            DeleteObject(union);
+            return false;
+        }
+        true
+    }
+}
+#[test]
+fn compact_gaps() {
+    let rects = [
+        Rect::from_min_max(eframe::egui::pos2(5., 40.), eframe::egui::pos2(70., 540.)),
+        Rect::from_min_max(eframe::egui::pos2(85., 40.), eframe::egui::pos2(800., 540.)),
+        Rect::from_min_max(eframe::egui::pos2(5., 555.), eframe::egui::pos2(800., 595.)),
+    ];
+    let list = regions(&rects, 30., 1.5);
+    assert_eq!(list.len(), 3);
+    for (px, py) in [(150, 30), (115, 250), (350, 820)] {
+        assert!(
+            list.iter()
+                .all(|&[l, t, r, b, _]| px < l || px >= r || py < t || py >= b)
+        );
+    }
+    assert_eq!(list[2][4], 60);
 }

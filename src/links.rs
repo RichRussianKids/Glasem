@@ -1,17 +1,30 @@
 use eframe::egui::*;
-use std::sync::LazyLock;
+use grammers_client::tl;
+use std::{ops::Range, sync::LazyLock};
 static LINKS: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r#"(?i)https?://[^\s<>"«»]+|(?:t\.me|telegram\.me)/[a-z0-9_]+[^\s<>"«»]*|@[a-z][a-z0-9_]{0,31}\b"#).unwrap()
 });
 
+#[derive(Clone)]
 pub enum Target {
+    Reveal(Id),
+    Confirm(String),
     Gift(String),
     Chat(String),
     Url(String),
 }
 fn parse(raw: &str) -> Option<Target> {
     if let Some(name) = raw.strip_prefix('@') {
+        if name.is_empty()
+            || name.len() > 32
+            || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            return None;
+        }
         return Some(Target::Chat(name.into()));
+    }
+    if raw.starts_with("//") || raw.contains(char::is_control) {
+        return None;
     }
     let url = url::Url::parse(raw)
         .or_else(|_| url::Url::parse(&format!("https://{raw}")))
@@ -67,33 +80,327 @@ fn spans(text: &str) -> impl Iterator<Item = (std::ops::Range<usize>, Target)> +
         Some((m.start()..m.start() + s.len(), parse(s)?))
     })
 }
-pub fn message(ui: &mut Ui, text: &str, size: f32) -> Option<Target> {
-    let mut job = text::LayoutJob::default();
-    let mut prev = 0;
-    let mut hits = vec![];
-    let normal = TextFormat {
-        font_id: FontId::proportional(size),
-        color: crate::INK,
-        ..Default::default()
-    };
-    for (range, target) in spans(text) {
-        job.append(&text[prev..range.start], 0., normal.clone());
-        job.append(
-            &text[range.clone()],
-            0.,
-            TextFormat {
-                color: Color32::from_rgb(127, 221, 255),
-                ..normal.clone()
-            },
-        );
-        prev = range.end;
-        hits.push((range, target));
+#[derive(Clone)]
+pub struct Entity {
+    range: Range<usize>,
+    filtered: Option<(usize, Range<usize>)>,
+    kind: Kind,
+}
+impl Entity {
+    fn span(&self, len: usize) -> &Range<usize> {
+        if let Some((n, range)) = &self.filtered
+            && len == *n
+        {
+            return range;
+        }
+        &self.range
     }
+}
+#[derive(Clone)]
+enum Kind {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Code,
+    Spoiler,
+    Link(Option<Target>),
+}
+
+pub fn entities(m: &grammers_client::message::Message) -> Vec<Entity> {
+    let tl::enums::Message::Message(raw) = &m.raw else {
+        return Vec::new();
+    };
+    decode(&raw.message, raw.entities.as_deref().unwrap_or_default())
+}
+
+fn decode(text: &str, raw: &[tl::enums::MessageEntity]) -> Vec<Entity> {
+    if raw.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+    // Telegram offsets are UTF-16 code units. A boundary inside a surrogate
+    // pair is invalid; never slice a Rust string at such an offset.
+    let mut bytes = vec![Some(0)];
+    for (i, c) in text.char_indices() {
+        if c.len_utf16() == 2 {
+            bytes.push(None);
+        }
+        bytes.push(Some(i + c.len_utf8()));
+    }
+    // The local combining-mark filter can shorten a caption before layout.
+    static FILTER: LazyLock<crate::model::Settings> = LazyLock::new(|| crate::model::Settings {
+        filter_zalgo: true,
+        ..Default::default()
+    });
+    let display = FILTER.display(text);
+    let cleaned = (display.len() != text.len()).then(|| {
+        let mut positions = vec![0; text.len() + 1];
+        let mut at = 0;
+        for (i, c) in text.char_indices() {
+            positions[i] = at;
+            if display[at..].starts_with(c) {
+                at += c.len_utf8();
+            }
+        }
+        positions[text.len()] = at;
+        positions
+    });
+    raw.iter()
+        .filter_map(|part| {
+            use tl::enums::MessageEntity as E;
+            let offset = usize::try_from(part.offset()).ok()?;
+            let len = usize::try_from(part.length()).ok()?;
+            let start = (*bytes.get(offset)?)?;
+            let end = (*bytes.get(offset.checked_add(len)?)?)?;
+            if end <= start {
+                return None;
+            }
+            let range = start..end;
+            let kind = match part {
+                E::Bold(_) => Kind::Bold,
+                E::Italic(_) => Kind::Italic,
+                E::Strike(_) => Kind::Strike,
+                E::Underline(_) => Kind::Underline,
+                E::Spoiler(_) => Kind::Spoiler,
+                E::Code(_) | E::Pre(_) => Kind::Code,
+                E::Mention(_) | E::Url(_) => Kind::Link(parse(&text[range.clone()])),
+                E::TextUrl(v) => Kind::Link(parse(&v.url).map(|t| match t {
+                    Target::Url(url) => Target::Confirm(url),
+                    t => t,
+                })),
+                _ => return None,
+            };
+            let filtered = cleaned
+                .as_ref()
+                .map(|pos| (display.len(), pos[start]..pos[end]));
+            Some(Entity {
+                range,
+                filtered,
+                kind,
+            })
+        })
+        .collect()
+}
+
+pub fn preview(text: &str, entities: &[Entity]) -> String {
+    let mut ranges = entities
+        .iter()
+        .filter(|e| matches!(e.kind, Kind::Spoiler))
+        .map(|e| e.span(text.len()))
+        .collect::<Vec<_>>();
+    ranges.sort_by_key(|r| r.start);
+    let mut out = String::new();
+    let mut prev = 0;
+    for r in ranges {
+        if r.end <= prev || r.is_empty() {
+            continue;
+        }
+        if text.get(r.clone()).is_none() {
+            return "•••".into();
+        }
+        if prev <= r.start {
+            out.push_str(&text[prev..r.start]);
+            out.push_str("•••");
+        }
+        prev = r.end;
+    }
+    out.push_str(&text[prev..]);
+    out
+}
+
+pub fn reveal(ctx: &Context, id: Id) {
+    ctx.data_mut(|d| d.insert_temp(id, true));
+    ctx.request_repaint();
+}
+fn confirmation_id() -> Id {
+    Id::new("hidden-message-link")
+}
+pub fn confirm(ctx: &Context, url: String) {
+    ctx.data_mut(|d| d.insert_temp(confirmation_id(), url));
+    ctx.request_repaint();
+}
+pub fn confirmation(ctx: &Context) {
+    let Some(url) = ctx.data(|d| d.get_temp::<String>(confirmation_id())) else {
+        return;
+    };
+    let mut dismiss = false;
+    let modal = Modal::new(Id::new("confirm-external-link"))
+        .frame(
+            Frame::NONE
+                .corner_radius(20)
+                .fill(Color32::from_rgb(25, 32, 42))
+                .inner_margin(20),
+        )
+        .show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 60.).clamp(240., 390.));
+            ui.label(RichText::new("Открыть ссылку в браузере?").font(crate::font(19., true)));
+            if let Ok(parsed) = url::Url::parse(&url)
+                && let Some(host) = parsed.host_str()
+            {
+                ui.label(RichText::new(host).color(crate::MINT).strong());
+            }
+            ScrollArea::vertical().max_height(130.).show(ui, |ui| {
+                ui.add(Label::new(&url).wrap());
+            });
+            ui.add_space(6.);
+            ui.horizontal(|ui| {
+                if ui.button("Отмена").clicked() {
+                    dismiss = true;
+                }
+                if ui.button("Копировать").clicked() {
+                    ctx.copy_text(url.clone());
+                    dismiss = true;
+                }
+                if ui
+                    .button(RichText::new("Открыть").color(crate::MINT))
+                    .clicked()
+                {
+                    ctx.open_url(OpenUrl::new_tab(url.clone()));
+                    dismiss = true;
+                }
+            });
+        });
+    if dismiss || modal.should_close() {
+        ctx.data_mut(|d| d.remove::<String>(confirmation_id()));
+    }
+}
+
+pub fn message(ui: &mut Ui, text: &str, size: f32) -> Option<Target> {
+    draw(ui, text, size, &[], (0, 0))
+}
+pub fn formatted(
+    ui: &mut Ui,
+    text: &str,
+    size: f32,
+    entities: &[Entity],
+    key: (i64, i32),
+) -> Option<Target> {
+    if entities.is_empty() {
+        message(ui, text, size)
+    } else {
+        draw(ui, text, size, entities, key)
+    }
+}
+
+type Hits = Vec<(Range<usize>, Target)>;
+
+fn layout(
+    ctx: &Context,
+    text: &str,
+    size: f32,
+    entities: &[Entity],
+    key: (i64, i32),
+) -> (text::LayoutJob, Hits) {
+    let mut job = text::LayoutJob::default();
+    let mut hits = Vec::new();
+    let mut cuts = vec![0, text.len()];
+    let mut active = Vec::new();
+    for entity in entities {
+        let span = entity.span(text.len());
+        if span.is_empty() || text.get(span.clone()).is_none() {
+            continue;
+        }
+        cuts.extend([span.start, span.end]);
+        active.push((span, &entity.kind));
+    }
+    let links = spans(text)
+        .filter(|(r, _)| {
+            !active.iter().any(|(s, k)| {
+                matches!(k, Kind::Link(_) | Kind::Code) && r.start < s.end && s.start < r.end
+            })
+        })
+        .collect::<Vec<_>>();
+    for (r, _) in &links {
+        cuts.extend([r.start, r.end]);
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    for pair in cuts.windows(2) {
+        let range = pair[0]..pair[1];
+        let mut fmt = TextFormat {
+            font_id: crate::font(size, false),
+            color: crate::INK,
+            ..Default::default()
+        };
+        let mut target = links
+            .iter()
+            .find(|(r, _)| r.contains(&range.start))
+            .map(|(_, t)| t.clone());
+        let mut code = false;
+        let mut hidden = None;
+        let mut underline = false;
+        let mut strike = false;
+        for (r, kind) in &active {
+            if !r.contains(&range.start) {
+                continue;
+            }
+            match kind {
+                Kind::Bold => fmt.font_id = crate::font(size, true),
+                Kind::Italic => fmt.italics = true,
+                Kind::Strike => strike = true,
+                Kind::Underline => underline = true,
+                Kind::Code => code = true,
+                Kind::Spoiler => {
+                    let id = Id::new(("message-spoiler", key, r, &text[(*r).clone()]));
+                    if !ctx.data(|d| d.get_temp::<bool>(id).unwrap_or_default()) {
+                        hidden = Some(id);
+                    }
+                }
+                Kind::Link(link) => target = link.clone(),
+            }
+        }
+        let start = job.text.len();
+        if let Some(id) = hidden {
+            // Do not leak the original text to the emoji sprite pass.
+            let masked = text[range]
+                .chars()
+                .map(|c| if c == '\n' { '\n' } else { '•' })
+                .collect::<String>();
+            let f = TextFormat {
+                font_id: crate::font(size, false),
+                color: crate::DIM,
+                background: crate::white(32),
+                ..Default::default()
+            };
+            job.append(&masked, 0., f);
+            target = Some(Target::Reveal(id));
+        } else {
+            if code {
+                fmt.font_id = FontId::monospace(size * 0.94);
+                fmt.background = Color32::from_black_alpha(54);
+                fmt.color = crate::MINT;
+                target = None;
+            }
+            if target.is_some() {
+                fmt.color = Color32::from_rgb(127, 221, 255);
+            }
+            if underline {
+                fmt.underline = Stroke::new(1_f32, fmt.color);
+            }
+            if strike {
+                fmt.strikethrough = Stroke::new(1_f32, fmt.color);
+            }
+            job.append(&text[range], 0., fmt);
+        }
+        if let Some(target) = target {
+            hits.push((start..job.text.len(), target));
+        }
+    }
+    (job, hits)
+}
+
+fn draw(
+    ui: &mut Ui,
+    text: &str,
+    size: f32,
+    entities: &[Entity],
+    key: (i64, i32),
+) -> Option<Target> {
+    let (job, hits) = layout(ui.ctx(), text, size, entities, key);
     if hits.is_empty() {
-        ui.add(Label::new(RichText::new(text).size(size).color(crate::INK)).wrap());
+        ui.add(Label::new(job).wrap());
         return None;
     }
-    job.append(&text[prev..], 0., normal);
     let (pos, g, _) = Label::new(job).wrap().layout_in_ui(ui);
     ui.painter().galley(pos, g.clone(), crate::INK);
     let p = ui.input(|i| i.pointer.hover_pos())?;
@@ -141,4 +448,105 @@ fn collectible_links() {
     ] {
         assert!(!matches!(parse(s), Some(Target::Gift(_))));
     }
+}
+#[test]
+fn utf16_rich_text() {
+    use tl::types::*;
+    let text = "🐈тест";
+    let parts = decode(
+        text,
+        &[
+            MessageEntityBold {
+                offset: 2,
+                length: 4,
+            }
+            .into(),
+            MessageEntityItalic {
+                offset: 2,
+                length: 2,
+            }
+            .into(),
+            MessageEntityUnderline {
+                offset: 1,
+                length: 3,
+            }
+            .into(),
+            MessageEntityStrike {
+                offset: 3,
+                length: i32::MAX,
+            }
+            .into(),
+        ],
+    );
+    assert_eq!(parts.len(), 2);
+    assert_eq!(&text[parts[0].range.clone()], "тест");
+    let (job, _) = layout(&Context::default(), text, 15., &parts, (1, 1));
+    assert_eq!(job.sections[1].format.font_id, crate::font(15., true));
+    assert!(job.sections[1].format.italics);
+    assert!(!job.sections[2].format.italics);
+}
+#[test]
+fn hidden_destination_and_spoiler() {
+    use tl::types::*;
+    let ctx = Context::default();
+    let text = "🔥тест и @username";
+    let parts = decode(
+        text,
+        &[
+            MessageEntityTextUrl {
+                offset: 2,
+                length: 4,
+                url: "https://example.org".into(),
+            }
+            .into(),
+            MessageEntitySpoiler {
+                offset: 0,
+                length: 6,
+            }
+            .into(),
+        ],
+    );
+    assert_eq!(preview(text, &parts), "••• и @username");
+    let (job, hits) = layout(&ctx, text, 15., &parts, (1, 2));
+    assert!(!job.text.contains('🔥'));
+    assert!(!job.text.contains("тест"));
+    assert_eq!(&job.text[hits.last().unwrap().0.clone()], "@username");
+    let Target::Reveal(id) = hits[0].1 else {
+        panic!()
+    };
+    reveal(&ctx, id);
+    let (job, hits) = layout(&ctx, text, 15., &parts, (1, 2));
+    assert_eq!(job.text, text);
+    assert!(matches!(hits[0].1, Target::Confirm(_)));
+}
+#[test]
+fn code_and_filtered_text() {
+    let text = "x\u{301}\u{301}\u{301}\u{301} @username";
+    let parts = decode(
+        text,
+        &[tl::types::MessageEntityCode {
+            offset: 6,
+            length: 9,
+        }
+        .into()],
+    );
+    let (job, hits) = layout(&Context::default(), "x @username", 15., &parts, (1, 2));
+    assert!(hits.is_empty());
+    assert_eq!(job.sections[1].format.font_id.family, FontFamily::Monospace);
+}
+#[test]
+fn masked_links_do_not_fall_back_to_visible_domains() {
+    let text = "https://example.test";
+    let parts = decode(
+        text,
+        &[tl::types::MessageEntityTextUrl {
+            offset: 0,
+            length: text.len() as i32,
+            url: "javascript:alert(1)".into(),
+        }
+        .into()],
+    );
+    let (_, hits) = layout(&Context::default(), text, 15., &parts, (1, 1));
+    assert!(hits.is_empty());
+    assert!(parse("https://user:password@example.test").is_none());
 }

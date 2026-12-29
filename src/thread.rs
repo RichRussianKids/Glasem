@@ -24,6 +24,11 @@ impl Glasem {
             return;
         };
         let id = chat.id;
+        let demo = self.account.stage == Stage::Demo;
+        let mut jump = None;
+        let mut audio_request = None;
+        let mut copy_photo = None;
+        let mut later = None;
         let room = ctx.available_rect().width();
         let inset = ((room * 0.124).max((room - 840.) * 0.5))
             .clamp(23., 127.)
@@ -103,12 +108,8 @@ impl Glasem {
                     if phone && icon(ui, "phone", "Позвонить в Telegram", false) {
                         self.account.dial = Some(chat.clone());
                     }
-                    if icon(
-                        ui,
-                        "search",
-                        "Поиск в загруженных сообщениях",
-                        self.account.find.is_some(),
-                    ) {
+                    if icon(ui, "search", "Поиск в чате", self.account.find.is_some()) {
+                        self.account.browser = Default::default();
                         self.account.find = if self.account.find.is_some() {
                             None
                         } else {
@@ -156,7 +157,12 @@ impl Glasem {
                 }) {
                     ui.add_space(10.);
                     let mid = pin.id;
-                    let text = snippet(&self.prefs.display(&pin.text), 75);
+                    let text = snippet(
+                        &self
+                            .prefs
+                            .display(&links::preview(&pin.text, &pin.entities)),
+                        75,
+                    );
                     Frame::NONE
                         .fill(tint(12, 21, 35, 135))
                         .corner_radius(14)
@@ -166,7 +172,12 @@ impl Glasem {
                                 ui.vertical(|ui| {
                                     ui.set_width((ui.available_width() - 50.).max(50.));
                                     ui.colored_label(MINT, "Закреплённое сообщение");
-                                    ui.add(Label::new(text).truncate());
+                                    if ui
+                                        .add(Label::new(text).truncate().sense(Sense::click()))
+                                        .clicked()
+                                    {
+                                        jump = Some(mid);
+                                    }
                                 });
                                 if icon(ui, "close", "Скрыть закрепление", false) {
                                     self.account.dismissed.insert((id, mid));
@@ -196,14 +207,9 @@ impl Glasem {
                         }
                     }
                 }
-                if let Some(q) = &mut self.account.find {
-                    ui.add(
-                        TextEdit::singleline(q)
-                            .id(Id::new("thread-find"))
-                            .hint_text("Поиск по загруженной истории")
-                            .desired_width(f32::INFINITY),
-                    );
-                }
+                self.account
+                    .browser
+                    .header(ui, id, &mut self.account.find, &self.link, demo);
             });
         if chat.writable() {
             TopBottomPanel::bottom("compose")
@@ -218,7 +224,15 @@ impl Glasem {
                 .show(ctx, |ui| self.composer(ui, id, chat.channel));
         }
         let query = self.account.find.clone().unwrap_or_default().to_lowercase();
-        let demo = self.account.stage == Stage::Demo;
+        let remote = self.account.browser.rows().is_some();
+        let context = self.account.browser.context();
+        let looking = !query.is_empty() || remote;
+        let center = self.account.browser.center.take();
+        if let Some(mid) = center {
+            self.account.browser.flash = Some((mid, Instant::now()));
+        }
+        let flash = self.account.browser.flash;
+        let mut located = false;
         let mut photo = None;
         let mut download = None;
         let mut destination = None;
@@ -235,16 +249,16 @@ impl Glasem {
             .show(ctx, |ui| {
                 ScrollArea::vertical()
                     .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .id_salt(("messages", id, &query))
+                    .id_salt(("messages", id, &query,remote,context))
                     .auto_shrink(false)
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
-                        let Some(rows) = self.account.messages.get(&id) else {
+                        let Some(rows) = self.account.browser.rows().or_else(||self.account.messages.get(&id)) else {
                             return;
                         };
                         ui.add_space(6.);
                         if !demo
-                            && !self.account.exhausted
+                            && if remote{self.account.browser.older()&&!self.account.browser.busy()}else{!self.account.exhausted}
                             && let Some(m) = rows.first()
                         {
                             ui.vertical_centered(|ui| {
@@ -271,7 +285,7 @@ impl Glasem {
                         let mut day = "";
                         for group in attachments::groups(rows.iter().filter(|m| {
                             visible(m)
-                                && (query.is_empty() || m.text.to_lowercase().contains(&query))
+                                && (remote || query.is_empty() || m.text.to_lowercase().contains(&query))
                         })) {
 let m=*group.iter().find(|m|!m.text.is_empty()&&m.text!="Фотография").unwrap_or(&group[0]);
 if day != m.day {
@@ -315,7 +329,8 @@ if day != m.day {
                                 };
                                 let mut hovered_link=None;
                                 let mut hovered_photo=false;let mut hovered_mid=m.id;let mut hovered_file=false;
-                                let body = Frame::NONE
+                                let mut quoted=None;
+let body=Frame::NONE
                                     .fill(fill)
                                     .corner_radius(self.prefs.message_radius)
                                     .inner_margin(Margin::symmetric(10, 5))
@@ -348,18 +363,16 @@ if day != m.day {
                                                     let quote = rows
                                                         .iter()
                                                         .find(|r| r.id == mid && visible(r))
-                                                        .map_or("Ответ на сообщение", |r| &r.text);
-                                                    ui.label(
-                                                        RichText::new(format!(
-                                                            "│  {}",
-                                                            snippet(&self.prefs.display(quote), 48)
-                                                        ))
-                                                        .size(13.)
-                                                        .color(MINT),
-                                                    );
+                                                        .map(|r|links::preview(&r.text,&r.entities)).unwrap_or_else(||"Ответ на сообщение".into());
+let quote_hit=ui.label(RichText::new(format!("│  {}",snippet(&self.prefs.display(&quote),48))).size(13.).color(MINT));
+if quote_hit.contains_pointer(){quoted=Some(mid);ui.ctx().set_cursor_icon(CursorIcon::PointingHand);}
                                                 }
                                                 let mut lookup=|mid:i32,visible:bool|{let key=(id,mid);let cached=self.account.previews.get(&key);if visible&&!demo&&cached.is_none()&&self.account.loading.len()<3&&self.account.loading.insert(key){let _=self.link.tx.send(Request::Preview(id,mid));}self.account.photos.get(&key).or_else(||cached.and_then(Option::as_ref)).cloned()};
-if let Some(g)=&m.gift {
+if let Some(p)=&m.poll{
+if let Some(options)=polls::render(ui,p,id,m.id,width,!demo&&!m.deleted&&self.pending.is_none()){action=Some((m.id,network::Action::Vote(options)));}
+}else if let Some(a)=&m.audio{
+if audio::render(ui,a,id,m.id,width,&mut self.account.player,!demo&&self.pending.is_none()&&self.account.call.is_none()){audio_request=Some((m.id,a.title.clone()));}
+}else if let Some(g)=&m.gift {
 let (r,_)=ui.allocate_exact_size(vec2(width.min(232.),156.),Sense::hover());
 g.paint(ui,r,&mut self.account.picker,&self.link,None,None);
 if ui.rect_contains_pointer(r){ui.ctx().set_cursor_icon(CursorIcon::PointingHand);}
@@ -414,12 +427,12 @@ if ui.rect_contains_pointer(r){ui.ctx().set_cursor_icon(CursorIcon::PointingHand
 
                                                     }
                                                 }
-                                                if !m.text.is_empty()
+                                                if m.poll.is_none()&&!m.text.is_empty()
                                                     && !(m.photo && m.text == "Фотография") && !(m.filename.is_some() && m.text=="Файл")
                                                 {
                                                     for caption in &group {
     if !caption.text.is_empty() && !(caption.photo && caption.text=="Фотография")
-        && let Some(link)=links::message(ui,&self.prefs.display(&caption.text),self.prefs.size){
+        && let Some(link)=links::formatted(ui,&self.prefs.display(&caption.text),self.prefs.size,&caption.entities,(id,caption.id)){
         hovered_link=Some(link);
     }
 }
@@ -471,18 +484,24 @@ if ui.rect_contains_pointer(r){ui.ctx().set_cursor_icon(CursorIcon::PointingHand
                                             },
                                         );
                                     });
-                                let bubble_response = ui.interact(
-                                    body.response.rect,
-                                    Id::new(("menu", id, m.id)),
-                                    Sense::click(),
-                                );
+let mut hit=body.response.rect;
+if m.poll.is_some()||m.audio.is_some(){hit.min.y=hit.max.y-20.;}
+let bubble_response=ui.interact(hit,Id::new(("menu",id,m.id)),Sense::click());
+if group.iter().any(|b|Some(b.id)==center){bubble_response.scroll_to_me(Some(Align::Center));located=true;}
+if let Some((mid,t))=flash && group.iter().any(|b|b.id==mid) && t.elapsed().as_secs_f32()<1.6{
+ui.painter().rect_stroke(body.response.rect.expand(2.),12,Stroke::new(1.5_f32,MINT.gamma_multiply((1.-t.elapsed().as_secs_f32()/1.6).max(0.))),StrokeKind::Outside);ctx.request_repaint();}
+
                                 if bubble_response.clicked() {
-                                    if let Some(g)=&m.gift{self.account.gifts=Some(gifts::Gallery::one(*g.clone()));}else if hovered_file{download=Some((m.id,m.filename.clone().unwrap_or_default()));}else if hovered_photo{photo=Some(hovered_mid);
+                                    if quoted.is_some(){jump=quoted;}else if let Some(g)=&m.gift{self.account.gifts=Some(gifts::Gallery::one(*g.clone()));}else if hovered_file{download=Some((m.id,m.filename.clone().unwrap_or_default()));}else if hovered_photo{photo=Some(hovered_mid);
                                     } else if hovered_link.is_some() {
                                         destination = hovered_link;
+} else if looking&&!context{jump=Some(m.id);
                                     }
                                 }
-                                Popup::context_menu(&bubble_response)
+                                let popup_id=Id::new(("photo-menu",id,m.id));
+if bubble_response.secondary_clicked(){ctx.data_mut(|d|d.insert_temp(popup_id,hovered_mid));}
+let popup_mid=ctx.data(|d|d.get_temp::<i32>(popup_id)).unwrap_or(m.id);
+Popup::context_menu(&bubble_response)
                                     .frame(Frame::NONE)
                                     .show(|ui| {
                                         present::popup(
@@ -528,7 +547,9 @@ if !m.reactions.is_empty()
                                                     reply = Some(m.id);
                                                     ui.close();
                                                 }
-                                                if row(ui, "copy", "Копировать").clicked() {
+                                                if looking&&!context&&row(ui,"reply","Показать в чате").clicked(){jump=Some(m.id);ui.close();}
+if m.photo&&!demo&&!m.deleted && row(ui,"copy","Копировать фото").clicked(){copy_photo=Some(popup_mid);ui.close();}
+if (!m.photo||(!m.text.is_empty()&&m.text!="Фотография"&&m.text!="Файл")) && row(ui, "copy", if m.photo{"Копировать подпись"}else{"Копировать"}).clicked() {
                                                     ctx.copy_text(m.text.clone());
                                                     ui.close();
                                                 }
@@ -623,7 +644,8 @@ if !m.reactions.is_empty()
                                     });
                             });
                         }
-                        if day.is_empty() {
+                        if context&&self.account.browser.newer&&let Some(last)=rows.last()&&ui.add_enabled(!self.account.browser.busy(),Button::new("Позже")).clicked(){later=Some(last.id);}
+if day.is_empty()&&!self.account.browser.busy() {
                             ui.vertical_centered(|ui| {
                                 ui.label(if query.is_empty() {
                                     "Нет сообщений"
@@ -635,6 +657,38 @@ if !m.reactions.is_empty()
                         ui.add_space(4.);
                     });
             });
+        if center.is_some() && !located {
+            self.account.notice = Some((Instant::now(), "Сообщение скрыто или недоступно"));
+        }
+        if let Some(mid) = jump {
+            if !remote
+                && self
+                    .account
+                    .messages
+                    .get(&id)
+                    .is_some_and(|v| v.iter().any(|m| m.id == mid))
+            {
+                self.account.find = None;
+                self.account.browser = Default::default();
+                self.account.browser.center = Some(mid);
+            } else if !demo {
+                self.account
+                    .browser
+                    .request(id, browse::Mode::Around(mid), &self.link);
+            }
+            ctx.request_repaint();
+        }
+        if let Some(mid) = later {
+            self.account
+                .browser
+                .request(id, browse::Mode::After(mid), &self.link);
+        }
+        if let Some(mid) = copy_photo {
+            self.copy_photo(id, mid);
+        }
+        if let Some((mid, title)) = audio_request {
+            self.request(Request::Play(id, mid, title));
+        }
         if let Some(target) = destination {
             match target {
                 links::Target::Chat(name) if !demo => {
@@ -644,6 +698,8 @@ if !m.reactions.is_empty()
                 links::Target::Gift(slug) if !demo => {
                     self.account.gifts = Some(gifts::Gallery::link(slug))
                 }
+                links::Target::Confirm(url) => links::confirm(ctx, url),
+                links::Target::Reveal(token) => links::reveal(ctx, token),
                 links::Target::Url(url) => ctx.open_url(OpenUrl::new_tab(url)),
                 _ => {}
             }
@@ -669,7 +725,11 @@ if !m.reactions.is_empty()
             self.request(Request::MessageAction(id, mid, action));
         }
         if let Some(mid) = earlier {
-            self.request(Request::History(id, mid, false));
+            if remote {
+                self.account.browser.earlier(id, mid, &query, &self.link);
+            } else {
+                self.request(Request::History(id, mid, false));
+            }
         }
         if let Some((mid, name)) = download
             && !demo
@@ -736,8 +796,9 @@ if !m.reactions.is_empty()
                             .messages
                             .get(&id)
                             .and_then(|v| v.iter().find(|m| m.id == mid))
-                            .map_or("", |m| &m.text);
-                        ui.label(format!("Ответ  ·  {}", snippet(text, 28)));
+                            .map(|m| links::preview(&m.text, &m.entities))
+                            .unwrap_or_default();
+                        ui.label(format!("Ответ  ·  {}", snippet(&text, 28)));
                     }
                     if let Some(f) = &draft.file {
                         ui.label(snippet(

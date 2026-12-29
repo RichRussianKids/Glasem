@@ -4,39 +4,6 @@ use windows_sys::Win32::{
     System::LibraryLoader::{GetModuleHandleA, GetProcAddress},
 };
 
-#[derive(Default, PartialEq)]
-pub enum Legacy {
-    #[default]
-    Off,
-    Live,
-    System,
-    Unavailable,
-}
-impl Legacy {
-    pub fn sync(&mut self, frame: &eframe::Frame, on: bool) -> bool {
-        if on && *self == Self::Off {
-            *self = if accent(frame, true) {
-                Self::Live
-            } else if window_vibrancy::apply_acrylic(frame, Some((8, 12, 23, 12))).is_ok() {
-                Self::System
-            } else {
-                Self::Unavailable
-            };
-        } else if !on && *self != Self::Off {
-            match self {
-                Self::Live => {
-                    accent(frame, false);
-                }
-                Self::System => {
-                    let _ = window_vibrancy::clear_acrylic(frame);
-                }
-                _ => {}
-            }
-            *self = Self::Off;
-        }
-        matches!(self, Self::Live | Self::System)
-    }
-}
 // The Windows 11 transient system backdrop can turn opaque when unfocused.
 // Request compositor acrylic with minimal tint and let egui tint the panels.
 fn accent(frame: &eframe::Frame, enabled: bool) -> bool {
@@ -83,7 +50,7 @@ pub struct Effect {
     air: Option<crate::air::Air>,
     failed: bool,
     compat: bool,
-    legacy: Legacy,
+    legacy: crate::air::Acrylic,
 }
 impl Effect {
     pub fn set_compat(&mut self, enabled: bool) -> bool {
@@ -93,7 +60,8 @@ impl Effect {
     }
     pub fn restore(&mut self, frame: &eframe::Frame, rebuild: bool) {
         if rebuild || self.failed {
-            self.legacy.sync(frame, false);
+            self.legacy = Default::default();
+            accent(frame, false);
             self.air = None;
             self.failed = false;
         } else if let Some(air) = &mut self.air {
@@ -128,7 +96,12 @@ impl Effect {
                 }
             }
         }
-        self.legacy.sync(frame, radius > 0)
+        if radius == 0 {
+            self.legacy = Default::default();
+            false
+        } else {
+            self.legacy.update(frame, panels, corner, scale)
+        }
     }
     pub fn fallback(&self) -> bool {
         self.failed || self.compat

@@ -4,7 +4,9 @@ mod apple;
 mod archive;
 mod art;
 mod attachments;
+mod audio;
 mod backdrop;
+mod browse;
 mod calls;
 mod emoji;
 mod folders;
@@ -16,6 +18,7 @@ mod links;
 mod message_menu;
 mod model;
 mod network;
+mod polls;
 mod present;
 mod profile;
 mod reactions;
@@ -96,6 +99,7 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    browser: browse::Browser,
     gifts: Option<gifts::Gallery>,
     identity: Option<Box<profile::Details>>,
     picker: reactions::Picker,
@@ -268,6 +272,7 @@ impl Glasem {
             return;
         }
         self.account.selected = Some(id);
+        self.account.browser = Default::default();
         self.account.viewer = None;
         self.account.previews.clear();
         self.account.profile = None;
@@ -318,6 +323,7 @@ impl Glasem {
                     | Event::DownloadFailed(_)
                     | Event::ReactionIcon(..)
                     | Event::Gifts(..)
+                    | Event::Browse(..)
                     | Event::Gallery(..)
             ) {
                 self.pending = None;
@@ -354,9 +360,25 @@ impl Glasem {
                         );
                     }
                 }
+                Event::Browse(id, seq, rows) => {
+                    if self.account.selected == Some(id) {
+                        self.account.browser.accept(seq, rows);
+                    }
+                }
                 Event::Translation(text) => self.account.translation = Some(text),
                 Event::Devices(rows) => self.account.devices = Some(rows),
                 Event::Updated(id, mid, action, row) => {
+                    if self.account.selected == Some(id) {
+                        self.account.browser.update(mid, |m| {
+                            if let Some(updated) = &row {
+                                m.reactions.clone_from(&updated.reactions);
+                                m.poll.clone_from(&updated.poll);
+                            }
+                            if let network::Action::Pin(pin) = &action {
+                                m.pinned = *pin;
+                            }
+                        });
+                    }
                     if let Some(old) = self
                         .account
                         .messages
@@ -365,6 +387,7 @@ impl Glasem {
                     {
                         if let Some(row) = row {
                             old.reactions = row.reactions;
+                            old.poll = row.poll;
                         }
                         if let network::Action::Pin(pin) = action {
                             old.pinned = pin;
@@ -374,6 +397,8 @@ impl Glasem {
                     self.account.notice = Some((
                         Instant::now(),
                         match action {
+                            network::Action::Vote(ref v) if v.is_empty() => "Голос отозван",
+                            network::Action::Vote(_) => "Голос принят",
                             network::Action::Save => "Отправлено в Избранное",
                             network::Action::Forward(_) => "Сообщение переслано",
                             network::Action::Translate(_) => "Готово",
@@ -389,13 +414,16 @@ impl Glasem {
                     self.account.voice = Some(tx);
                 }
                 Event::Voice(call, message) => self.voice_event(ctx, call, message),
-                Event::Audio(data, title) => match gallery::Player::new(data, title) {
-                    Ok(player) => self.account.player = Some(player),
-                    Err(_) => {
-                        self.error =
-                            "Не удалось воспроизвести запись. Проверьте формат и устройство.".into()
+                Event::Audio(id, mid, data, title) => {
+                    match gallery::Player::new(id, mid, data, title) {
+                        Ok(player) => self.account.player = Some(player),
+                        Err(_) => {
+                            self.error =
+                                "Не удалось воспроизвести запись. Проверьте формат и устройство."
+                                    .into()
+                        }
                     }
-                },
+                }
                 Event::Identity(info) => self.account.identity = Some(info),
                 Event::Picker(c) => self.account.picker.catalog = c,
                 Event::Custom(q, v) => {
@@ -542,6 +570,9 @@ impl Glasem {
                     {
                         self.account.archive.observe(chat, &m, &self.prefs);
                     }
+                    if self.account.selected == Some(chat) {
+                        self.account.browser.update(m.id, |old| old.clone_from(&m));
+                    }
                     if let Some(rows) = self.account.messages.get_mut(&chat) {
                         if let Some(old) = rows.iter_mut().find(|r| r.id == m.id) {
                             if !old.deleted {
@@ -553,6 +584,13 @@ impl Glasem {
                     }
                 }
                 Event::Removed(scope, ids) => {
+                    if self
+                        .account
+                        .selected
+                        .is_some_and(|chat| archive::Archive::matches(chat, scope))
+                    {
+                        self.account.browser.remove(&ids);
+                    }
                     self.account
                         .archive
                         .remove(scope, &ids, self.prefs.keep_deleted);
@@ -639,6 +677,8 @@ impl Glasem {
                                 .iter()
                                 .any(|c| c.id == id && c.unread > 0)
                                 && !self.prefs.ghost
+                                && !self.account.browser.active()
+                                && self.account.find.is_none()
                                 && self.account.manual_unread != Some(id)
                                 && ctx.input(|i| i.focused)
                                 && !self.settings;
@@ -679,6 +719,17 @@ impl Glasem {
                         self.request(Request::Mark(id, true));
                     } else {
                         self.refresh();
+                    }
+                }
+                Event::Clipboard(img) => {
+                    let data = arboard::ImageData {
+                        width: img.width() as usize,
+                        height: img.height() as usize,
+                        bytes: std::borrow::Cow::Owned(img.into_raw()),
+                    };
+                    match arboard::Clipboard::new().and_then(|mut c| c.set_image(data)) {
+                        Ok(()) => self.account.notice = Some((Instant::now(), "Фото скопировано")),
+                        Err(_) => self.error = "Буфер обмена занят. Повторите копирование.".into(),
                     }
                 }
                 Event::Photo(id, mid, img) => {
@@ -736,6 +787,8 @@ impl Glasem {
                         id,
                         0,
                         !self.prefs.ghost
+                            && !self.account.browser.active()
+                            && self.account.find.is_none()
                             && self.account.manual_unread != Some(id)
                             && ctx.input(|i| i.focused)
                             && self
@@ -791,7 +844,7 @@ impl Glasem {
             if let Some(c) = self.account.chats.iter_mut().find(|c| c.id == id)
                 && let Some(m) = rows.last()
             {
-                c.preview = m.text.clone();
+                c.preview = links::preview(&m.text, &m.entities);
                 c.own = true;
                 c.time = m.time.clone();
             }
@@ -862,6 +915,7 @@ impl eframe::App for Glasem {
             && !self.settings
             && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::F))
         {
+            self.account.browser = Default::default();
             self.account.find = Some(String::new());
             ctx.memory_mut(|m| m.request_focus(Id::new("thread-find")));
         }
@@ -931,7 +985,7 @@ impl eframe::App for Glasem {
                 self.settings = false;
                 self.confirm_exit = false;
             } else {
-                self.account.find = None;
+                self.account.browser.back(&mut self.account.find);
             }
         }
         TopBottomPanel::top("title")
@@ -948,31 +1002,7 @@ impl eframe::App for Glasem {
             TopBottomPanel::top("player")
                 .frame(Frame::NONE.fill(tint(16, 23, 36, 232)).inner_margin(6))
                 .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui.button("Закрыть").clicked() {
-                            stop = true;
-                        }
-                        if ui
-                            .add_enabled(
-                                self.account.call.is_none(),
-                                Button::new(if player.sink.is_paused() {
-                                    "Продолжить"
-                                } else {
-                                    "Пауза"
-                                }),
-                            )
-                            .clicked()
-                        {
-                            if player.sink.is_paused() {
-                                player.sink.play()
-                            } else {
-                                player.sink.pause()
-                            }
-                        }
-                        let sec = player.sink.get_pos().as_secs();
-                        ui.colored_label(MINT, format!("{}:{:02}", sec / 60, sec % 60));
-                        ui.add(Label::new(&player.title).truncate());
-                    });
+                    stop |= player.bar(ui, self.account.call.is_none());
                 });
             if stop {
                 self.account.player = None;
@@ -1004,6 +1034,7 @@ impl eframe::App for Glasem {
         }
         self.call_panel(ctx);
         self.message_panels(ctx);
+        links::confirmation(ctx);
         if let Some(g) = &mut self.account.gifts
             && (self.prefs.streamer || g.show(ctx, &mut self.account.picker, &self.link))
         {
