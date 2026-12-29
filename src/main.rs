@@ -9,6 +9,8 @@ mod calls;
 mod emoji;
 mod folders;
 mod gallery;
+mod gift_motion;
+mod gifts;
 mod layout;
 mod links;
 mod message_menu;
@@ -94,6 +96,7 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    gifts: Option<gifts::Gallery>,
     identity: Option<Box<profile::Details>>,
     picker: reactions::Picker,
     previews: HashMap<(i64, i32), Option<TextureHandle>>,
@@ -314,6 +317,7 @@ impl Glasem {
                     | Event::Downloaded
                     | Event::DownloadFailed(_)
                     | Event::ReactionIcon(..)
+                    | Event::Gifts(..)
                     | Event::Gallery(..)
             ) {
                 self.pending = None;
@@ -397,6 +401,11 @@ impl Glasem {
                 Event::Custom(q, v) => {
                     if self.account.picker.matches(&q) {
                         self.account.picker.found = v;
+                    }
+                }
+                Event::Gifts(serial, page) => {
+                    if let Some(g) = &mut self.account.gifts {
+                        g.accept(serial, page);
                     }
                 }
                 Event::ReactionIcon(id, img) => {
@@ -913,7 +922,7 @@ impl eframe::App for Glasem {
             12,
             tint(12, 21, 34, if split { 194 } else { 236 }),
         );
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if self.account.gifts.is_none() && ctx.input(|i| i.key_pressed(Key::Escape)) {
             if self.account.dial.is_some() {
                 self.account.dial = None;
             } else if self.account.profile.is_some() {
@@ -995,6 +1004,11 @@ impl eframe::App for Glasem {
         }
         self.call_panel(ctx);
         self.message_panels(ctx);
+        if let Some(g) = &mut self.account.gifts
+            && (self.prefs.streamer || g.show(ctx, &mut self.account.picker, &self.link))
+        {
+            self.account.gifts = None;
+        }
         if let Some((at, text)) = self.account.notice {
             if at.elapsed().as_secs() < 3 {
                 Area::new(Id::new("notice"))
@@ -1066,7 +1080,7 @@ fn pagination_and_refresh() {
 impl Glasem {
     fn preview(&mut self, ctx: &Context) {
         let n = self.ticks / 12;
-        if n >= 22 {
+        if n >= 24 {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
@@ -1076,7 +1090,15 @@ impl Glasem {
             self.account.call = None;
             self.settings = n == 14;
             self.prefs.layout = LayoutMode::Glasem;
-            if n == 21 && self.account.viewer.is_none() {
+            if n >= 22 {
+                self.account.viewer = None;
+                self.account.gifts.get_or_insert_with(gifts::Gallery::demo);
+                if n == 23
+                    && let Some(g) = &mut self.account.gifts
+                {
+                    g.preview_detail();
+                }
+            } else if n == 21 && self.account.viewer.is_none() {
                 let picture = ColorImage::filled([960, 540], Color32::from_rgb(59, 92, 139));
                 self.account.photos.insert(
                     (8, 2),

@@ -359,7 +359,11 @@ if day != m.day {
                                                     );
                                                 }
                                                 let mut lookup=|mid:i32,visible:bool|{let key=(id,mid);let cached=self.account.previews.get(&key);if visible&&!demo&&cached.is_none()&&self.account.loading.len()<3&&self.account.loading.insert(key){let _=self.link.tx.send(Request::Preview(id,mid));}self.account.photos.get(&key).or_else(||cached.and_then(Option::as_ref)).cloned()};
-if group.len()>1{if let Some(mid)=attachments::album(ui,width,&group,&mut lookup){hovered_photo=true;hovered_mid=mid;}}else if m.filename.is_some(){(hovered_photo,hovered_file)=attachments::file(ui,m,width,&mut lookup);}else if m.photo {
+if let Some(g)=&m.gift {
+let (r,_)=ui.allocate_exact_size(vec2(width.min(232.),156.),Sense::hover());
+g.paint(ui,r,&mut self.account.picker,&self.link,None,None);
+if ui.rect_contains_pointer(r){ui.ctx().set_cursor_icon(CursorIcon::PointingHand);}
+}else if group.len()>1{if let Some(mid)=attachments::album(ui,width,&group,&mut lookup){hovered_photo=true;hovered_mid=mid;}}else if m.filename.is_some(){(hovered_photo,hovered_file)=attachments::file(ui,m,width,&mut lookup);}else if m.photo {
                                                     if demo {
                                                         landscape(ui, width.min(300.));
                                                     } else {
@@ -473,7 +477,7 @@ if group.len()>1{if let Some(mid)=attachments::album(ui,width,&group,&mut lookup
                                     Sense::click(),
                                 );
                                 if bubble_response.clicked() {
-                                    if hovered_file{download=Some((m.id,m.filename.clone().unwrap_or_default()));}else if hovered_photo{photo=Some(hovered_mid);
+                                    if let Some(g)=&m.gift{self.account.gifts=Some(gifts::Gallery::one(*g.clone()));}else if hovered_file{download=Some((m.id,m.filename.clone().unwrap_or_default()));}else if hovered_photo{photo=Some(hovered_mid);
                                     } else if hovered_link.is_some() {
                                         destination = hovered_link;
                                     }
@@ -636,6 +640,9 @@ if !m.reactions.is_empty()
                 links::Target::Chat(name) if !demo => {
                     self.account.resolve = Some(name);
                     ctx.request_repaint();
+                }
+                links::Target::Gift(slug) if !demo => {
+                    self.account.gifts = Some(gifts::Gallery::link(slug))
                 }
                 links::Target::Url(url) => ctx.open_url(OpenUrl::new_tab(url)),
                 _ => {}

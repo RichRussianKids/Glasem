@@ -5,6 +5,7 @@ static LINKS: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 
 pub enum Target {
+    Gift(String),
     Chat(String),
     Url(String),
 }
@@ -23,6 +24,19 @@ fn parse(raw: &str) -> Option<Target> {
         return None;
     }
     let name = url.path().trim_matches('/');
+    if matches!(url.host_str(), Some("t.me" | "telegram.me" | "www.t.me"))
+        && let Some(slug) = name.strip_prefix("nft/")
+        && slug.len() <= 128
+        && let Some((title, n)) = slug.rsplit_once('-')
+        && !title.is_empty()
+        && title
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Some(Target::Gift(slug.into()));
+    }
     if matches!(url.host_str(), Some("t.me" | "telegram.me" | "www.t.me"))
         && url.query().is_none()
         && url.fragment().is_none()
@@ -115,4 +129,16 @@ fn telegram_links() {
     assert!(matches!(&targets[1],Target::Chat(s) if s=="abc_bot"));
     assert!(matches!(targets[2], Target::Url(_)));
     assert!(matches!(targets[3], Target::Url(_)));
+}
+#[test]
+fn collectible_links() {
+    assert!(matches!(parse("t.me/nft/Star-123"),Some(Target::Gift(slug)) if slug=="Star-123"));
+    for s in [
+        "https://t.me.evil.org/nft/Star-123",
+        "t.me/nft/Star-x",
+        "t.me/nft/Star-12/abc",
+        "t.me/nft/-1",
+    ] {
+        assert!(!matches!(parse(s), Some(Target::Gift(_))));
+    }
 }

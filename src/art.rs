@@ -256,6 +256,15 @@ pub fn glyph(p: &Painter, c: Pos2, kind: &str, col: Color32) {
             line(-7., 0., 7., 0.);
             line(0., -7., 0., 7.);
         }
+        "pin" => {
+            line(-5., -6., 5., -6.);
+            line(-3., -6., -3., -1.);
+            line(3., -6., 3., -1.);
+            line(-3., -1., -6., 3.);
+            line(3., -1., 6., 3.);
+            line(-6., 3., 6., 3.);
+            line(0., 3., 0., 8.);
+        }
         "ghost" => {
             let mut pts: Vec<_> = (0..=16)
                 .map(|i| {

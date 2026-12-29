@@ -40,6 +40,11 @@ use std::{
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub enum Request {
+    GiftMotion(
+        Box<grammers_client::media::Document>,
+        std::sync::mpsc::SyncSender<crate::gift_motion::Clip>,
+    ),
+    Gifts(u64, crate::gifts::Query),
     ReactionIcon(i64, Box<grammers_client::media::PhotoSize>),
     Custom(String),
     Devices,
@@ -68,6 +73,7 @@ pub enum Request {
     SavedCounts(i64),
 }
 pub enum Event {
+    Gifts(u64, Option<crate::gifts::Page>),
     ReactionIcon(i64, Option<egui::ColorImage>),
     Identity(Box<crate::profile::Details>),
     Picker(crate::reactions::Catalog),
@@ -196,6 +202,19 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
                     continue;
                 }
                 while worker.jobs.try_join_next().is_some(){}
+if let Request::GiftMotion(doc,tx)=request{
+if let Ok(c)=worker.client(){let ui=ctx.clone();worker.jobs.spawn(async move{let _=tokio::time::timeout(Duration::from_secs(14),crate::gift_motion::play(c,*doc,tx,ui)).await;});}
+continue;
+}
+if let Request::Gifts(serial,q)=request{
+let client=worker.client();
+let target=q.peer.map(|id|worker.peer(id).map(|p|tl::enums::InputPeer::from(&p))).unwrap_or(Ok(tl::enums::InputPeer::PeerSelf));
+let events=events.clone();let ctx=ctx.clone();
+worker.jobs.spawn(async move{
+let page=if let (Ok(c),Ok(peer))=(client,target){tokio::time::timeout(Duration::from_secs(22),crate::gifts::fetch(c,peer,q)).await.ok().and_then(Result::ok)}else{None};
+let _=events.send(Event::Gifts(serial,page));ctx.request_repaint();});
+continue;
+}
 if let Request::ReactionIcon(id,thumb)=request{
 let client=worker.client();let events=events.clone();let ctx=ctx.clone();
 worker.jobs.spawn(async move{
@@ -989,7 +1008,11 @@ impl Worker {
                     tokio::task::spawn_blocking(move || crate::gallery::track(data)).await??;
                 Ok(Event::Audio(track, title))
             }
-            Request::Download(..) | Request::Custom(_) | Request::ReactionIcon(..) => {
+            Request::GiftMotion(..)
+            | Request::Gifts(..)
+            | Request::Download(..)
+            | Request::Custom(_)
+            | Request::ReactionIcon(..) => {
                 unreachable!()
             }
             Request::Photo(id, mid) => {
@@ -1225,7 +1248,10 @@ fn bubble(m: &Message) -> Bubble {
     let date = DateTime::from_timestamp(m.date().as_second(), 0)
         .unwrap_or_default()
         .with_timezone(&Local);
-    let text = if let tl::enums::Message::Service(s) = &m.raw
+    let gift = crate::gifts::Gift::service(&m.raw);
+    let text = if let Some(g) = &gift {
+        g.caption()
+    } else if let tl::enums::Message::Service(s) = &m.raw
         && let tl::enums::MessageAction::PhoneCall(c) = &s.action
     {
         call_text(c, m.outgoing())
@@ -1243,6 +1269,7 @@ fn bubble(m: &Message) -> Bubble {
         .into()
     };
     Bubble {
+        gift,
         album: match &m.raw {
             tl::enums::Message::Message(v) => v.grouped_id,
             _ => None,

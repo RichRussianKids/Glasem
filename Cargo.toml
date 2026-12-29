@@ -1,6 +1,6 @@
 [package]
 name = "glasem"
-version = "0.6.0-beta.10"
+version = "0.6.0-beta.11"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/RichRussianKids/Glasem"
@@ -39,6 +39,8 @@ sha2 = "0.11"
 tempfile = "3"
 ureq = { version = "3", features = ["json"] }
 zip = { version = "4", default-features = false, features = ["deflate"] }
+rasterlottie = { version = "0.3.1", default-features = false }
+flate2 = "1"
 
 [profile.dev]
 debug = 0

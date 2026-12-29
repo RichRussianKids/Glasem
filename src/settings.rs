@@ -90,8 +90,15 @@ impl Glasem {
                     && let Some(info) = &self.account.identity
                     && let Some(dest) = profile::extras(ui, info)
                 {
-                    self.account.resolve = Some(dest);
-                    self.settings = false;
+                    match dest {
+                        profile::Extra::Channel(name) => {
+                            self.account.resolve = Some(name);
+                            self.settings = false;
+                        }
+                        profile::Extra::Gifts => {
+                            self.account.gifts = Some(gifts::Gallery::profile(None))
+                        }
+                    }
                 }
                 ui.add_space(6.);
                 ui.add(

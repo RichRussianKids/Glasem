@@ -170,12 +170,16 @@ fn song(doc: tl::enums::Document) -> Option<String> {
     }
     filename
 }
-pub fn extras(ui: &mut Ui, d: &Details) -> Option<String> {
+pub enum Extra {
+    Channel(String),
+    Gifts,
+}
+pub fn extras(ui: &mut Ui, d: &Details) -> Option<Extra> {
     let mut dest = None;
-    let mut field = |symbol: &str, value: &str, sub: &str, url: Option<&String>| {
+    let mut field = |symbol: &str, value: &str, sub: &str, action: Option<Extra>| {
         let (r, response) = ui.allocate_exact_size(
             vec2(ui.available_width(), 54.),
-            if url.is_some() {
+            if action.is_some() {
                 Sense::click()
             } else {
                 Sense::hover()
@@ -185,7 +189,7 @@ pub fn extras(ui: &mut Ui, d: &Details) -> Option<String> {
         p.rect_filled(
             r,
             13,
-            white(if response.hovered() && url.is_some() {
+            white(if response.hovered() && action.is_some() {
                 26
             } else {
                 12
@@ -205,22 +209,33 @@ pub fn extras(ui: &mut Ui, d: &Details) -> Option<String> {
             false,
             DIM,
         );
+        if action.is_some() {
+            glyph(&p, r.right_center() - vec2(16., 0.), "right", DIM);
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+        }
         if response.clicked() {
-            dest = url.cloned();
+            dest = action;
         }
     };
     if let Some(s) = &d.music {
         field("music", s, "Музыка профиля", None);
     }
     if let Some((name, user)) = &d.channel {
-        field("link", name, "Личный канал", user.as_ref());
+        field(
+            "link",
+            name,
+            "Личный канал",
+            user.clone().map(Extra::Channel),
+        );
     }
     if let Some(n) = d.gifts.filter(|n| *n > 0) {
         field(
             "gift",
             &format!("Подарки · {n}"),
-            "В профиле Telegram",
-            None,
+            "Открыть галерею",
+            Some(Extra::Gifts),
         );
     }
     if let Some(b) = &d.birthday {
@@ -555,7 +570,16 @@ impl Glasem {
                             card.tab=tab;card.expanded=true;card.items.clear();card.busy=false;card.more=live;card.failed=false;card.selected=None;card.saved=false;
                         }
                     }
-                    if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_none)) && ui.button("Обновить счётчики").clicked(){
+                    if !self.prefs.streamer{
+    let (r,response)=ui.allocate_exact_size(vec2(ui.available_width(),43.),Sense::click());
+    let p=ui.painter();
+    if response.hovered(){p.rect_filled(r,10,white(22));}
+    glyph(p,r.left_center()+vec2(23.,0.),"gift",MINT);
+    label(p,r.left_center()+vec2(54.,0.),Align2::LEFT_CENTER,"Мои подарки",15.,false,INK);
+    glyph(p,r.right_center()-vec2(16.,0.),"right",white(124));
+    if response.on_hover_cursor(CursorIcon::PointingHand).clicked(){self.account.gifts=Some(if live{gifts::Gallery::profile(None)}else{gifts::Gallery::demo()});}
+}
+if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_none)) && ui.button("Обновить счётчики").clicked(){
                         card.counts=None;let _=self.link.tx.send(Request::SavedCounts(id));
                     }
                     return;
@@ -730,7 +754,7 @@ impl Glasem {
                                     ui.small("Описание недоступно");
                                 }
                                 Some(Some(info)) => {
-if !self.prefs.streamer && let Some(dest)=extras(ui,info){self.account.resolve=Some(dest);open=false;}
+if !self.prefs.streamer && let Some(dest)=extras(ui,info){match dest{Extra::Channel(name)=>{self.account.resolve=Some(name);open=false;},Extra::Gifts=>self.account.gifts=Some(if live{gifts::Gallery::profile((!c.own_dialog).then_some(id))}else{gifts::Gallery::demo()})}}
                                     if let Some(room)=&info.room{
                                         ui.colored_label(MINT,&room.title);
                                         if let Some(at)=room.scheduled.and_then(|ts|DateTime::from_timestamp(ts.into(),0)){
