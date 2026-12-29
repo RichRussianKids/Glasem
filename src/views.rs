@@ -323,6 +323,12 @@ impl Glasem {
                     .color(DIM)
                     .size(13.),
                 );
+                ui.strong("Голосовые звонки · бета");
+                if ui.checkbox(&mut self.prefs.incoming_calls,"Принимать личные аудиозвонки в Glasem").changed(){
+                    self.voice_command(crate::calls::Command::Incoming(self.prefs.incoming_calls));
+                    save=true;
+                }
+                ui.small("Только при запущенном Glasem. При прямом соединении собеседник может узнать ваш IP-адрес. Видеозвонки остаются на других устройствах.");
                 ui.strong("История сообщений");
                 save|=ui.checkbox(&mut self.prefs.dim_deleted,"Приглушать удалённые сообщения").changed();
                 save|=ui.checkbox(&mut self.prefs.save_bots,"Сохранять историю и для ботов").changed();
@@ -379,6 +385,11 @@ impl Glasem {
                 ui.separator();ui.strong("Чаты и сообщения");
                 save|=ui.checkbox(&mut self.prefs.show_id,"Показывать ID собеседника").changed();
                 save|=ui.checkbox(&mut self.prefs.seconds,"Секунды во времени сообщений").changed();
+                ui.horizontal(|ui|{
+                    ui.label("Метка правки");
+                    save|=ui.add(TextEdit::singleline(&mut self.prefs.edit_label).char_limit(10).desired_width(112.).hint_text("Скрыта")).changed();
+                    if ui.small_button("Сбросить").clicked(){self.prefs.edit_label=Settings::default().edit_label;save=true;}
+                });
                 save|=ui.checkbox(&mut self.prefs.filter_zalgo,"Убирать нагромождения знаков (Zalgo)").changed();
                 ui.horizontal_wrapped(|ui|{
                     ui.label("Реакции");
@@ -413,7 +424,9 @@ impl Glasem {
                             }
                         }
                         Stage::Chats => {
-                            if self.confirm_exit {
+                            if self.account.call.is_some(){
+                                ui.weak("Чтобы выйти, завершите звонок.");
+                            }else if self.confirm_exit {
                                 if ui.button("Завершить сеанс на этом устройстве").clicked()
                                 {
                                     self.request(Request::Logout);

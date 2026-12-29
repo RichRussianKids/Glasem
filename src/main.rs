@@ -3,6 +3,7 @@ mod air;
 mod archive;
 mod art;
 mod backdrop;
+mod calls;
 mod folders;
 mod gallery;
 mod layout;
@@ -85,6 +86,12 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    hidden: std::collections::HashSet<(i64, i32)>,
+    notice: Option<(Instant, &'static str)>,
+    voice: Option<calls::Control>,
+    call: Option<calls::View>,
+    dial: Option<Chat>,
+    call_notice: Option<(Instant, String)>,
     profile: Option<profile::Card>,
     manual_unread: Option<i64>,
     dismissed: std::collections::HashSet<(i64, i32)>,
@@ -260,6 +267,8 @@ impl Glasem {
             if !matches!(
                 event,
                 Event::Live(..)
+                    | Event::Voice(..)
+                    | Event::VoiceReady(..)
                     | Event::Removed(..)
                     | Event::StreamFailed
                     | Event::Avatar(..)
@@ -271,6 +280,37 @@ impl Glasem {
                 self.pending = None;
             }
             match event {
+                Event::Updated(id, mid, action, row) => {
+                    if let Some(old) = self
+                        .account
+                        .messages
+                        .get_mut(&id)
+                        .and_then(|v| v.iter_mut().find(|r| r.id == mid && !r.deleted))
+                    {
+                        if let Some(row) = row {
+                            old.reactions = row.reactions;
+                        }
+                        if let network::Action::Pin(pin) = action {
+                            old.pinned = pin;
+                            self.account.dismissed.remove(&(id, mid));
+                        }
+                    }
+                    self.account.notice = Some((
+                        Instant::now(),
+                        match action {
+                            network::Action::Save => "Отправлено в Избранное",
+                            network::Action::Pin(true) => "Сообщение закреплено",
+                            network::Action::Pin(false) => "Сообщение откреплено",
+                            network::Action::Reaction(Some(_)) => "Реакция отправлена",
+                            network::Action::Reaction(None) => "Реакции убраны",
+                        },
+                    ));
+                }
+                Event::VoiceReady(tx) => {
+                    let _ = tx.send(calls::Command::Incoming(self.prefs.incoming_calls));
+                    self.account.voice = Some(tx);
+                }
+                Event::Voice(call, message) => self.voice_event(ctx, call, message),
                 Event::Downloaded => {
                     if let Some(c) = self.account.profile.as_mut() {
                         c.saved = true;
@@ -363,6 +403,10 @@ impl Glasem {
                     self.account.stage = Stage::Password;
                 }
                 Event::StreamFailed => {
+                    if let Some(call) = &self.account.call {
+                        self.voice_command(calls::Command::End(call.id));
+                    }
+                    self.account.voice = None;
                     self.error =
                         "Поток изменений прерван. Перезапустите Glasem для сохранения удалений."
                             .into()
@@ -635,6 +679,17 @@ impl eframe::App for Glasem {
         [0.; 4]
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        if let Some(v) = &self.account.call {
+            self.voice_command(calls::Command::End(v.id));
+            let until = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < until {
+                match self.link.rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(Event::Voice(None, _))
+                    | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    _ => {}
+                }
+            }
+        }
         if self.prefs.auto {
             let _ = self.updater.install();
         }
@@ -671,7 +726,9 @@ impl eframe::App for Glasem {
             tint(12, 21, 34, if split { 194 } else { 236 }),
         );
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            if self.account.profile.is_some() {
+            if self.account.dial.is_some() {
+                self.account.dial = None;
+            } else if self.account.profile.is_some() {
                 self.account.profile = None;
             } else if self.settings {
                 self.settings = false;
@@ -706,6 +763,27 @@ impl eframe::App for Glasem {
         }
         if self.settings {
             self.preferences(ctx);
+        }
+        self.call_panel(ctx);
+        if let Some((at, text)) = self.account.notice {
+            if at.elapsed().as_secs() < 3 {
+                Area::new(Id::new("notice"))
+                    .order(Order::Tooltip)
+                    .anchor(Align2::CENTER_BOTTOM, vec2(0., -95.))
+                    .interactable(false)
+                    .show(ctx, |ui| {
+                        Frame::NONE
+                            .fill(tint(14, 32, 45, 245))
+                            .corner_radius(12)
+                            .inner_margin(10)
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(text).color(MINT));
+                            });
+                    });
+                ctx.request_repaint_after(Duration::from_secs(1));
+            } else {
+                self.account.notice = None;
+            }
         }
         let mut panels = self.glass.panels.borrow_mut();
         if !split {
@@ -757,13 +835,17 @@ fn pagination_and_refresh() {
 impl Glasem {
     fn preview(&mut self, ctx: &Context) {
         let n = self.ticks / 12;
-        if n >= 12 {
+        if n >= 14 {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
         self.prefs.layout = LayoutMode::ALL[n.min(5)].0;
         self.settings = (6..9).contains(&n);
-        if n == 11 {
+        if n >= 12 {
+            self.account.profile = None;
+            self.prefs.layout = LayoutMode::Glasem;
+            self.account.call = Some(calls::preview(self.account.chats[0].id, n == 12));
+        } else if n == 11 {
             self.account.qr = None;
             self.account.stage = Stage::Demo;
             if self.account.profile.is_none() {

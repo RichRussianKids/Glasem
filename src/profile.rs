@@ -390,14 +390,13 @@ impl Glasem {
                                     .corner_radius(14)
                             };
                             if ui
-                                .add_enabled(live && !phone.is_empty() && user, button("☎  Звонок"))
-                                .on_hover_text("Позвонить по номеру через Windows")
-                                .on_disabled_hover_text("Нет доступного номера")
+                                .add_enabled(self.callable(&c), button("Звонок"))
+                                .on_hover_text("Голосовой звонок Telegram")
+                                .on_disabled_hover_text("Звонок недоступен")
                                 .clicked()
-                                && !dial(&phone)
                             {
-                                self.error =
-                                    "Выберите приложение для телефонных звонков в Windows".into();
+                                self.account.dial = Some(c.clone());
+                                open = false;
                             }
                             if ui
                                 .add_enabled(
@@ -730,37 +729,5 @@ impl Glasem {
         } else if live {
             let _ = self.link.tx.send(Request::Gallery(0, Tab::Media, 0));
         }
-    }
-}
-
-fn dial(phone: &str) -> bool {
-    if !phone
-        .strip_prefix('+')
-        .is_some_and(|s| (4..=15).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return false;
-    }
-    #[link(name = "shell32")]
-    unsafe extern "system" {
-        fn ShellExecuteW(
-            parent: isize,
-            operation: *const u16,
-            file: *const u16,
-            params: *const u16,
-            dir: *const u16,
-            show: i32,
-        ) -> isize;
-    }
-    let url: Vec<u16> = format!("tel:{phone}").encode_utf16().chain([0]).collect();
-    // Only a validated tel URI from an explicit click is handed to the OS.
-    unsafe {
-        ShellExecuteW(
-            0,
-            windows_sys::core::w!("open"),
-            url.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1,
-        ) > 32
     }
 }

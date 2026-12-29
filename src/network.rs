@@ -40,6 +40,7 @@ use std::{
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub enum Request {
+    MessageAction(i64, i32, Action),
     Download(i64, i32, std::path::PathBuf),
     Gallery(i64, crate::gallery::Tab, i32),
     Change(i64, crate::profile::Change),
@@ -60,6 +61,9 @@ pub enum Request {
     Photo(i64, i32),
 }
 pub enum Event {
+    Updated(i64, i32, Action, Option<Bubble>),
+    VoiceReady(crate::calls::Control),
+    Voice(Option<crate::calls::View>, String),
     Downloaded,
     Gallery(i64, crate::gallery::Tab, Option<Vec<crate::gallery::Item>>),
     Changed(i64, crate::profile::Change),
@@ -89,6 +93,11 @@ pub struct Link {
     pub tx: UnboundedSender<Request>,
     pub rx: mpsc::Receiver<Event>,
 }
+pub enum Action {
+    Reaction(Option<&'static str>),
+    Pin(bool),
+    Save,
+}
 
 pub fn start(ctx: egui::Context, enabled: bool) -> Link {
     let ghost = Arc::new(AtomicBool::new(enabled));
@@ -100,7 +109,7 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
             .enable_all()
             .build()
             .unwrap();
-        rt.block_on(async move {
+        tokio::task::LocalSet::new().block_on(&rt, async move {
             let mut worker = Worker::default();
             while let Some(request) = requests.recv().await {
                 if let Request::Gallery(id, tab, offset) = request {
@@ -192,11 +201,12 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
                             .into(),
                     ),
                 };
-                if matches!(event, Event::Ready(_)) {
-                    worker.listen(events.clone(), ctx.clone());
-                }
+                let ready = matches!(event, Event::Ready(_));
                 if events.send(event).is_err() {
                     break;
+                }
+                if ready {
+                    worker.listen(events.clone(), ctx.clone());
                 }
                 ctx.request_repaint();
             }
@@ -207,6 +217,7 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
 
 #[derive(Default)]
 struct Worker {
+    voice: Option<tokio::task::JoinHandle<()>>,
     gallery_task: Option<tokio::task::JoinHandle<()>>,
     cursor: Option<grammers_client::client::DialogIter>,
     filters: Vec<tl::enums::DialogFilter>,
@@ -228,6 +239,9 @@ struct Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
+        if let Some(task) = self.voice.take() {
+            task.abort();
+        }
         if let Some(t) = self.gallery_task.take() {
             t.abort();
         }
@@ -312,11 +326,29 @@ impl Worker {
         let (Some(client), Some(rx)) = (self.client.clone(), self.updates.take()) else {
             return;
         };
+        let (voice, commands) = unbounded_channel();
+        self.voice = Some(tokio::task::spawn_local(crate::calls::run(
+            client.clone(),
+            events.clone(),
+            ctx.clone(),
+            commands,
+        )));
+        let _ = events.send(Event::VoiceReady(voice.clone()));
         self.listener = Some(tokio::spawn(async move {
             if let Ok(mut stream) = client.stream_updates(rx, Default::default()).await {
                 while let Ok(update) = stream.next().await {
                     let event = match update {
                         Update::Raw(r) => match r.raw {
+                            tl::enums::Update::PhoneCall(c) => {
+                                let _ = voice
+                                    .send(crate::calls::Command::Update(Box::new(c.phone_call)));
+                                continue;
+                            }
+                            tl::enums::Update::PhoneCallSignalingData(s) => {
+                                let _ = voice
+                                    .send(crate::calls::Command::Signal(s.phone_call_id, s.data));
+                                continue;
+                            }
                             tl::enums::Update::UserStatus(s) => {
                                 Event::Presence(s.user_id, crate::profile::presence(&s.status))
                             }
@@ -399,6 +431,41 @@ impl Worker {
 
     async fn handle(&mut self, r: Request, ghost: &AtomicBool) -> Result<Event> {
         match r {
+            Request::MessageAction(id, mid, action) => {
+                let client = self.client()?;
+                let peer = self.peer(id)?;
+                match &action {
+                    Action::Reaction(Some(emoji)) => {
+                        client.send_reactions(peer, mid, *emoji).await?
+                    }
+                    Action::Reaction(None) => {
+                        client
+                            .send_reactions(peer, mid, Vec::<tl::enums::Reaction>::new())
+                            .await?
+                    }
+                    Action::Pin(true) => client.pin_message(peer, mid).await?,
+                    Action::Pin(false) => client.unpin_message(peer, mid).await?,
+                    Action::Save => {
+                        let me = client
+                            .get_me()
+                            .await?
+                            .to_ref()
+                            .await
+                            .map_err(anyhow::Error::from_boxed)?
+                            .context("Нет доступа к Избранному")?;
+                        client.forward_messages(me, &[mid], peer).await?;
+                        return Ok(Event::Updated(id, mid, action, None));
+                    }
+                }
+                let row = client
+                    .get_messages_by_id(peer, &[mid])
+                    .await
+                    .ok()
+                    .and_then(|v| v.into_iter().flatten().next())
+                    .as_ref()
+                    .map(bubble);
+                Ok(Event::Updated(id, mid, action, row))
+            }
             Request::Offline | Request::Profile(_) | Request::Gallery(..) => unreachable!(),
             Request::Change(id, change) => {
                 crate::profile::change(self.client()?, self.peer(id)?, &change).await?;
@@ -559,6 +626,7 @@ impl Worker {
                     };
                     let last = d.last_message.as_ref().map(bubble).unwrap_or_default();
                     chats.push(Chat {
+                        peer: Some(peer),
                         phone: match d.peer() {
                             Peer::User(u) => u.phone().unwrap_or_default().into(),
                             _ => String::new(),
@@ -802,11 +870,51 @@ fn reaction_counts() {
     ];
     assert_eq!(reaction_summary(&counts), "❤  3");
 }
+fn call_text(c: &tl::types::MessageActionPhoneCall, own: bool) -> String {
+    use tl::enums::PhoneCallDiscardReason as End;
+    let status = match (&c.reason, own) {
+        (Some(End::Missed), true) => "Без ответа",
+        (Some(End::Missed), false) => "Пропущенный",
+        (Some(End::Busy), true) => "Занято",
+        (Some(End::Busy), false) => "Отклонён",
+        (Some(End::Disconnect), _) => "Соединение прервано",
+        (_, true) => "Исходящий",
+        (_, false) => "Входящий",
+    };
+    let kind = if c.video {
+        "Видеозвонок"
+    } else {
+        "Звонок"
+    };
+    let duration = c
+        .duration
+        .filter(|s| *s > 0)
+        .map(|s| format!(" · {}:{:02}", s / 60, s % 60))
+        .unwrap_or_default();
+    format!("{kind} · {status}{duration}")
+}
+#[test]
+fn call_history() {
+    let mut c = tl::types::MessageActionPhoneCall {
+        call_id: 1,
+        video: false,
+        reason: None,
+        duration: Some(65),
+    };
+    assert_eq!(call_text(&c, true), "Звонок · Исходящий · 1:05");
+    c.duration = None;
+    c.reason = Some(tl::enums::PhoneCallDiscardReason::Missed);
+    assert_eq!(call_text(&c, false), "Звонок · Пропущенный");
+}
 fn bubble(m: &Message) -> Bubble {
     let date = DateTime::from_timestamp(m.date().as_second(), 0)
         .unwrap_or_default()
         .with_timezone(&Local);
-    let text = if !m.text().is_empty() {
+    let text = if let tl::enums::Message::Service(s) = &m.raw
+        && let tl::enums::MessageAction::PhoneCall(c) = &s.action
+    {
+        call_text(c, m.outgoing())
+    } else if !m.text().is_empty() {
         m.text().to_owned()
     } else {
         match m.media() {

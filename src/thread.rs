@@ -40,10 +40,12 @@ impl Glasem {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let span = ui.available_width();
+                    let phone = self.callable(&chat) && span >= 321.;
+                    let tools = if phone { 147. } else { 103. };
                     let width =
-                        (span - 103.).clamp(90., if classic { span.max(90.) } else { 302. });
+                        (span - tools).clamp(90., if classic { span.max(90.) } else { 302. });
                     ui.spacing_mut().item_spacing.x = 0.;
-                    let empty = (span - width - 103.).max(0.);
+                    let empty = (span - width - tools).max(0.);
                     if empty > 0. {
                         let (_, d) = ui.allocate_exact_size(vec2(empty, 50.), Sense::drag());
                         if d.drag_started() {
@@ -63,7 +65,7 @@ impl Glasem {
                         },
                     );
                     ui.painter().rect_filled(
-                        Rect::from_min_size(r.right_top() + vec2(16., -6.), vec2(93., 66.)),
+                        Rect::from_min_size(r.right_top() + vec2(16., -6.), vec2(tools - 10., 66.)),
                         radius,
                         bg,
                     );
@@ -98,6 +100,9 @@ impl Glasem {
                     }
                     ui.add_space(24.);
                     ui.spacing_mut().item_spacing.x = 10.;
+                    if phone && icon(ui, "phone", "Позвонить в Telegram", false) {
+                        self.account.dial = Some(chat.clone());
+                    }
                     if icon(
                         ui,
                         "search",
@@ -143,7 +148,10 @@ impl Glasem {
                 });
                 if let Some(pin) = self.account.messages.get(&id).and_then(|v| {
                     v.iter().rev().find(|m| {
-                        m.pinned && !m.deleted && !self.account.dismissed.contains(&(id, m.id))
+                        m.pinned
+                            && !m.deleted
+                            && !self.account.hidden.contains(&(id, m.id))
+                            && !self.account.dismissed.contains(&(id, m.id))
                     })
                 }) {
                     ui.add_space(10.);
@@ -165,6 +173,11 @@ impl Glasem {
                                 }
                             });
                         });
+                }
+                if self.account.hidden.iter().any(|(chat, _)| *chat == id)
+                    && ui.small_button("Вернуть скрытые сообщения").clicked()
+                {
+                    self.account.hidden.retain(|(chat, _)| *chat != id);
                 }
                 if self.pattern.is_some() {
                     let shown = self.account.revealed.contains(&id);
@@ -210,6 +223,8 @@ impl Glasem {
         let mut reply = None;
         let mut edit = None;
         let mut repeat = None;
+        let mut action = None;
+        let mut hide = None;
         CentralPanel::default()
             .frame(Frame::NONE.inner_margin(Margin::symmetric(inset, 6)))
             .show(ctx, |ui| {
@@ -237,6 +252,9 @@ impl Glasem {
                             });
                         }
                         let visible = |m: &Bubble| {
+                            if self.account.hidden.contains(&(id, m.id)) {
+                                return false;
+                            }
                             self.account.revealed.contains(&id)
                                 || !filtered(
                                     self.pattern.as_ref(),
@@ -377,7 +395,11 @@ impl Glasem {
                                                 }
                                                 let time = format!(
                                                     "{}{}",
-                                                    if m.edited { "изм.  " } else { "" },
+                                                    if m.edited {
+                                                        self.prefs.edit_label.as_str()
+                                                    } else {
+                                                        ""
+                                                    },
                                                     if self.prefs.seconds && !m.seconds.is_empty() {
                                                         format!("{}:{}", m.time, m.seconds)
                                                     } else {
@@ -385,7 +407,9 @@ impl Glasem {
                                                     }
                                                 );
                                                 let w = ui.min_rect().width().max(if m.edited {
-                                                    76.
+                                                    64. + self.prefs.edit_label.chars().count()
+                                                        as f32
+                                                        * 7.
                                                 } else {
                                                     42.
                                                 });
@@ -411,6 +435,69 @@ impl Glasem {
                                     Sense::click(),
                                 )
                                 .context_menu(|ui| {
+                                    if !demo && !m.deleted {
+                                        ui.add_enabled_ui(self.pending.is_none(), |ui| {
+                                            use network::Action;
+                                            if self.prefs.show_reactions(&chat) {
+                                                ui.menu_button("Реакция", |ui| {
+                                                    ui.horizontal(|ui| {
+                                                        for emoji in
+                                                            ["👍", "❤", "🔥", "😁", "👏", "👎"]
+                                                        {
+                                                            if ui
+                                                                .button(
+                                                                    RichText::new(emoji).size(19.),
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                action = Some((
+                                                                    m.id,
+                                                                    Action::Reaction(Some(emoji)),
+                                                                ));
+                                                                ui.close();
+                                                            }
+                                                        }
+                                                    });
+                                                    if ui.button("Убрать мои реакции").clicked()
+                                                    {
+                                                        action =
+                                                            Some((m.id, Action::Reaction(None)));
+                                                        ui.close();
+                                                    }
+                                                });
+                                            }
+                                            if !chat.own_dialog
+                                                && ui.button("В Избранное").clicked()
+                                            {
+                                                action = Some((m.id, Action::Save));
+                                                ui.close();
+                                            }
+                                            ui.menu_button(
+                                                if m.pinned {
+                                                    "Открепить"
+                                                } else {
+                                                    "Закрепить"
+                                                },
+                                                |ui| {
+                                                    ui.weak("Изменить закрепление для чата?");
+                                                    if ui.button("Подтвердить").clicked()
+                                                    {
+                                                        action =
+                                                            Some((m.id, Action::Pin(!m.pinned)));
+                                                        ui.close();
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    }
+                                    if ui
+                                        .button("Скрыть до перезапуска")
+                                        .on_hover_text("Только в этой переписке на экране")
+                                        .clicked()
+                                    {
+                                        hide = Some(m.id);
+                                        ui.close();
+                                    }
                                     if ui.button("Копировать").clicked() {
                                         ctx.copy_text(m.text.clone());
                                         ui.close();
@@ -481,6 +568,12 @@ impl Glasem {
             } else {
                 self.error = "Сначала завершите редактирование.".into();
             }
+        }
+        if let Some(mid) = hide {
+            self.account.hidden.insert((id, mid));
+        }
+        if let Some((mid, action)) = action {
+            self.request(Request::MessageAction(id, mid, action));
         }
         if let Some(mid) = earlier {
             self.request(Request::History(id, mid, false));

@@ -42,6 +42,8 @@ impl LayoutMode {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub edit_label: String,
+    pub incoming_calls: bool,
     pub filter_zalgo: bool,
     pub private_reactions: bool,
     pub group_reactions: bool,
@@ -82,6 +84,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             layout: LayoutMode::Glasem,
+            edit_label: "изм.  ".into(),
+            incoming_calls: false,
             zoom: 90,
             curve: 16,
             blur: 14,
@@ -121,6 +125,7 @@ impl Default for Settings {
 
 #[derive(Clone, Default)]
 pub struct Chat {
+    pub peer: Option<grammers_session::types::PeerRef>,
     pub phone: String,
     pub muted: bool,
     pub username: String,

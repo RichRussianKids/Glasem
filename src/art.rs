@@ -164,6 +164,28 @@ pub fn icon(ui: &mut Ui, kind: &str, tip: &str, on: bool) -> bool {
             p.circle_stroke(c - vec2(1.5, 1.5), 6., stroke);
             line(3., 3., 8., 8.);
         }
+        "phone" => {
+            let points = [
+                (-8., -8.),
+                (-4., -9.),
+                (-2., -4.),
+                (-4., -2.),
+                (-1., 2.),
+                (2., 4.),
+                (4., 2.),
+                (9., 4.),
+                (8., 8.),
+                (4., 9.),
+                (-1., 7.),
+                (-6., 2.),
+                (-9., -4.),
+                (-8., -8.),
+            ];
+            p.add(Shape::line(
+                points.into_iter().map(|(x, y)| c + vec2(x, y)).collect(),
+                stroke,
+            ));
+        }
         "plus" => {
             line(-7., 0., 7., 0.);
             line(0., -7., 0., 7.);

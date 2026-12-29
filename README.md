@@ -1,8 +1,8 @@
-# Glasem Rust · 0.6.0-beta.5
+# Glasem Rust · 0.6.0-beta.6
 
 Экспериментальный клиент Telegram для Windows x64 на Rust. Интерфейс и переписка работают в одном окне. WebView, Qt и отдельный AyuGram для запуска не нужны. Это независимый проект, часть функций AyuGram ещё предстоит перенести.
 
-[Установщик и портативная версия для Windows x64](https://github.com/RichRussianKids/Glasem/releases/tag/v0.6.0-beta.5)
+[Установщик и портативная версия для Windows x64](https://github.com/RichRussianKids/Glasem/releases/tag/v0.6.0-beta.6)
 
 ## Запуск
 
@@ -11,6 +11,16 @@
 Если вы входили через Rust-альфу, клиент попробует открыть её сеанс. Для перехода с Web или Qt потребуется отдельный вход. Если сохранённого сеанса нет, Glasem сам запрашивает QR-код. Пользователю не нужно регистрировать приложение.
 
 На телефоне откройте **Telegram → Настройки → Устройства → Подключить устройство** и отсканируйте код. Если включена двухэтапная проверка, введите облачный пароль. Также доступен вход по номеру телефона. [Описание QR-входа в Telegram](https://core.telegram.org/api/qr-login).
+
+## Личные звонки · экспериментальная функция
+
+Нажмите трубку в личной переписке или **Звонок** в профиле. Проверьте собеседника и подтвердите вызов. Для входящих откройте **Ctrl+, → AyuGram → Принимать личные аудиозвонки в Glasem**. По умолчанию входящие выключены. Glasem должен оставаться запущенным. Во время разговора можно отключить микрофон, сверить четыре эмодзи с собеседником и завершить вызов.
+
+Голос передаётся через устройства Windows по умолчанию. При прямом соединении участники могут узнать IP-адреса друг друга. Если Telegram запрещает прямое соединение, Glasem прерывает установку связи. Поддерживаются личные звонки с IPv4, UDP и совместимым WebRTC 8/9. Режим только через ретранслятор, видео и групповые вызовы пока недоступны. Протестирован обмен звуком между двумя экземплярами движка на синтетическом сигнале. Звонок с официальным клиентом и физическими устройствами ещё не проверен.
+
+## Действия в переписке
+
+Щёлкните сообщение правой кнопкой мыши, чтобы поставить или убрать реакцию, отправить сообщение в «Избранное» или изменить закрепление. Доступность зависит от прав в чате. Новая реакция заменяет ваш набор реакций. «Скрыть до перезапуска» действует локально в открытой переписке. Над лентой появится кнопка возврата. В настройках AyuGram можно изменить метку отредактированного сообщения или оставить поле пустым.
 
 ## Оформление
 
@@ -33,7 +43,7 @@
 
 ## Профили
 
-В карточке есть телефон, адрес, QR-код публичной ссылки, управление уведомлениями и редактирование контакта. Отображаются только доступные данные Telegram. Кнопка звонка открывает системное приложение Windows для обычного звонка по номеру. Звонки через протокол Telegram пока не поддерживаются.
+В карточке есть телефон, адрес, QR-код публичной ссылки, управление уведомлениями и редактирование контакта. Отображаются только доступные данные Telegram. Для личного аудиозвонка откройте профиль и нажмите **Звонок**. Номер телефона собеседника не нужен.
 
 Вкладки профиля показывают общие медиа, сохранённые сообщения из чата, документы и ссылки. Вложения можно сохранить под новым именем до 256 МБ. Для защищённых и временных сообщений скачивание отключено.
 
@@ -56,13 +66,13 @@
 
 ## Ограничения беты
 
-Вход, доставка сообщений и синхронизация с реальным аккаунтом ещё не проверены. Отсутствуют звонки, истории Telegram, несколько аккаунтов, полный набор действий с мультимедиа, плагины и часть расширенных настроек AyuGram. Эмодзи зависят от шрифтов Windows.
+Вход, доставка сообщений и синхронизация с реальным аккаунтом ещё не проверены. Отсутствуют видеозвонки, групповые звонки, истории Telegram, несколько аккаунтов, полный набор действий с мультимедиа, плагины и часть расширенных настроек AyuGram. Эмодзи зависят от шрифтов Windows.
 
 ## Сборка
 
 Владелец проекта один раз [регистрирует приложение в Telegram](https://my.telegram.org/apps). Укажите TELEGRAM_API_ID и TELEGRAM_API_HASH в GitHub Actions Secrets или в переменных окружения при локальной сборке. Значения попадают в исполняемый файл и могут быть извлечены. Не добавляйте их в исходники. Без регистрации доступны тесты и демо. Упаковка проверяет выдачу QR через Telegram без входа в аккаунт. Ветка rust/unified собирает артефакты при наличии ключей, тег вида v0.6.0-beta.2 публикует предварительный релиз после проверки.
 
-Нужны Rust stable с целью Windows MSVC и Windows SDK. Для MSI нужны WiX 5 и WixToolset.UI.wixext. Из корня репозитория в PowerShell 7 выполните
+Нужны Rust 1.100 или новее с целью Windows MSVC и Windows SDK. Для MSI нужны WiX 5 и WixToolset.UI.wixext. Из корня репозитория в PowerShell 7 выполните
 
 ```powershell
 cargo test --locked --release
@@ -78,3 +88,27 @@ cargo build --locked --release
 Glasem распространяется под [GNU GPL v3](LICENSE). Правило тихой отправки и логика фильтрации адаптированы из AyuGram Desktop, © Radolyn, 2026, ревизия `b4ae06c`. См. [ayu_settings.cpp](https://github.com/AyuGram/AyuGramDesktop/blob/b4ae06c3e4b9831027c863e5dbb0a70fe8b66404/Telegram/SourceFiles/ayu/ayu_settings.cpp) и [filters_controller.cpp](https://github.com/AyuGram/AyuGramDesktop/blob/b4ae06c3e4b9831027c863e5dbb0a70fe8b66404/Telegram/SourceFiles/ayu/features/filters/filters_controller.cpp).
 
 Интерфейс использует [egui](https://github.com/emilk/egui) и [window-vibrancy](https://github.com/tauri-apps/window-vibrancy). Для подключения к Telegram используется [grammers](https://codeberg.org/Lonami/grammers).
+
+Голосовой модуль использует [Crangram](https://github.com/samoylenkodmitry/crangram/tree/9894c4c7ba3fa0e3d61cc094f4cabb43b5b3cc10), opus-pure и CPAL. Лицензия Crangram приведена ниже.
+
+MIT License
+
+Copyright (c) 2026 Dmitry Samoylenko and Cranpose contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

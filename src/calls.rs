@@ -1,0 +1,543 @@
+mod audio;
+mod media;
+mod panel;
+
+use crate::network::Event;
+use anyhow::{Context, Result, bail, ensure};
+use crangram_voip::protocol::{
+    CallAction, CallMedia, DhParams, VOIP_MAX_LAYER, VOIP_MIN_LAYER, VoipCallSession,
+};
+use e::{PhoneCall as Call, PhoneCallDiscardReason as End};
+use grammers_client::{
+    Client,
+    tl::{self, enums as e, functions::phone},
+};
+use grammers_session::types::PeerRef;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use zeroize::Zeroizing;
+
+pub enum Command {
+    Start(i64, PeerRef),
+    Accept(i64),
+    Mute(i64, bool),
+    End(i64),
+    Update(Box<Call>),
+    Signal(i64, Vec<u8>),
+    Incoming(bool),
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Incoming,
+    Dialing,
+    Ringing,
+    Connecting,
+    Talking,
+}
+#[derive(Clone)]
+pub struct View {
+    peer: i64,
+    pub(crate) id: i64,
+    phase: Phase,
+    muted: bool,
+    started: Option<Instant>,
+    emoji: String,
+}
+struct Active {
+    view: View,
+    hash: i64,
+    since: Instant,
+    offer: Option<Vec<u8>>,
+    outgoing: bool,
+    session: Option<VoipCallSession>,
+    early: Vec<Vec<u8>>,
+    media: Option<media::Media>,
+}
+fn handle(id: i64, access_hash: i64) -> e::InputPhoneCall {
+    tl::types::InputPhoneCall { id, access_hash }.into()
+}
+fn protocol() -> e::PhoneCallProtocol {
+    tl::types::PhoneCallProtocol {
+        udp_p2p: true,
+        udp_reflector: true,
+        min_layer: VOIP_MIN_LAYER,
+        max_layer: VOIP_MAX_LAYER,
+        library_versions: vec!["9.0.0".into(), "8.0.0".into()],
+    }
+    .into()
+}
+fn supports(p: &e::PhoneCallProtocol) -> bool {
+    let e::PhoneCallProtocol::Protocol(p) = p;
+    p.library_versions
+        .iter()
+        .any(|v| matches!(v.as_str(), "8.0.0" | "9.0.0"))
+}
+async fn params(client: &Client) -> Result<(tl::types::messages::DhConfig, Zeroizing<[u8; 256]>)> {
+    let e::messages::DhConfig::Config(dh) = client
+        .invoke(&tl::functions::messages::GetDhConfig {
+            version: 0,
+            random_length: 256,
+        })
+        .await?
+    else {
+        bail!("Нет настроек звонков")
+    };
+    ensure!(
+        dh.random.len() == 256 && dh.p.len() == 256 && dh.g > 0,
+        "Неверные параметры звонка"
+    );
+    let mut secret = Zeroizing::new([0u8; 256]);
+    getrandom::fill(&mut secret[..]).map_err(|_| anyhow::anyhow!("Ошибка Windows RNG"))?;
+    for (a, b) in secret.iter_mut().zip(&dh.random) {
+        *a ^= *b;
+    }
+    Ok((dh, secret))
+}
+
+impl Active {
+    fn new(peer: i64, id: i64, hash: i64, offer: Option<Vec<u8>>) -> Self {
+        let outgoing = offer.is_none();
+        let phase = if outgoing {
+            Phase::Dialing
+        } else {
+            Phase::Incoming
+        };
+        Self {
+            view: View {
+                peer,
+                id,
+                phase,
+                muted: false,
+                started: None,
+                emoji: String::new(),
+            },
+            hash,
+            since: Instant::now(),
+            offer,
+            outgoing,
+            session: None,
+            early: vec![],
+            media: None,
+        }
+    }
+    fn peer(&self) -> e::InputPhoneCall {
+        handle(self.view.id, self.hash)
+    }
+    async fn start(&mut self, client: &Client, peer: PeerRef) -> Result<()> {
+        let (dh, secret) = params(client).await?;
+        let (session, action) = VoipCallSession::new_outgoing(
+            self.view.peer,
+            getrandom::u32().map_err(|_| anyhow::anyhow!("Ошибка Windows RNG"))? as i32,
+            DhParams {
+                p: &dh.p,
+                g: dh.g as u32,
+            },
+            &secret,
+            CallMedia::Audio,
+        )?;
+        let CallAction::RequestCall {
+            g_a_hash,
+            random_id,
+            ..
+        } = action
+        else {
+            bail!("Не удалось создать вызов")
+        };
+        let e::phone::PhoneCall::Call(res) = client
+            .invoke(&phone::RequestCall {
+                user_id: (&peer).into(),
+                video: false,
+                protocol: protocol(),
+                g_a_hash: g_a_hash.to_vec(),
+                random_id,
+            })
+            .await?;
+        let Call::Waiting(w) = res.phone_call else {
+            bail!("Звонок недоступен")
+        };
+        self.view.id = w.id;
+        self.hash = w.access_hash;
+        self.session = Some(session);
+        self.update(client, Call::Waiting(w)).await
+    }
+    async fn accept(&mut self, client: &Client) -> Result<()> {
+        let hash = self
+            .offer
+            .take()
+            .context("Вызов уже завершён")?
+            .try_into()
+            .ok()
+            .context("Ошибка приглашения")?;
+        let (dh, secret) = params(client).await?;
+        let (mut session, _) = VoipCallSession::new_incoming(
+            self.view.id,
+            self.hash,
+            self.view.peer,
+            DhParams {
+                p: &dh.p,
+                g: dh.g as u32,
+            },
+            hash,
+            &secret,
+            CallMedia::Audio,
+        )?;
+        let CallAction::AcceptCall { g_b, .. } = session.accept()? else {
+            bail!("Вызов недоступен")
+        };
+        let e::phone::PhoneCall::Call(res) = client
+            .invoke(&phone::AcceptCall {
+                peer: self.peer(),
+                g_b,
+                protocol: protocol(),
+            })
+            .await?;
+        self.session = Some(session);
+        self.update(client, res.phone_call).await
+    }
+    async fn update(&mut self, client: &Client, mut call: Call) -> Result<()> {
+        if call.id() != self.view.id {
+            return Ok(());
+        }
+        if let Call::Accepted(ref accepted) = call
+            && self.outgoing
+            && self.media.is_none()
+        {
+            ensure!(
+                accepted.participant_id == self.view.peer && supports(&accepted.protocol),
+                "Версия звонка не поддерживается"
+            );
+            self.view.phase = Phase::Connecting;
+            let session = self.session.as_mut().context("Нет сеанса")?;
+            let CallAction::ConfirmCall {
+                g_a,
+                key_fingerprint,
+                ..
+            } = session.on_call_accepted(
+                &accepted.g_b,
+                accepted.id,
+                accepted.access_hash,
+                vec![],
+            )?
+            else {
+                bail!("Нет подтверждения вызова")
+            };
+            let e::phone::PhoneCall::Call(res) = client
+                .invoke(&phone::ConfirmCall {
+                    peer: self.peer(),
+                    g_a,
+                    key_fingerprint,
+                    protocol: protocol(),
+                })
+                .await?;
+            call = res.phone_call;
+        }
+        match call {
+            Call::Waiting(w) if self.outgoing && self.media.is_none() => {
+                ensure!(w.participant_id == self.view.peer, "Неверный адресат");
+                if let Some(s) = &mut self.session {
+                    s.set_call_handle(w.id, w.access_hash);
+                }
+                if w.receive_date.is_some() {
+                    self.view.phase = Phase::Ringing;
+                }
+            }
+            Call::Call(pc) if self.media.is_none() => {
+                ensure!(
+                    pc.id == self.view.id && !pc.video && supports(&pc.protocol),
+                    "Несовместимая версия звонка"
+                );
+                ensure!(
+                    (if self.outgoing {
+                        pc.participant_id
+                    } else {
+                        pc.admin_id
+                    }) == self.view.peer,
+                    "Неверный собеседник"
+                );
+                let session = self
+                    .session
+                    .as_mut()
+                    .context("Звонок принят на другом устройстве")?;
+                if !self.outgoing {
+                    session.on_call_confirmed(&pc.g_a_or_b, pc.key_fingerprint, vec![])?;
+                }
+                let key = session.shared_key().copied().context("Нет ключа звонка")?;
+                self.view.emoji = session
+                    .metrics(0)
+                    .emojis
+                    .map(|v| v.join("  "))
+                    .unwrap_or_default();
+                let mut media =
+                    media::Media::new(client.clone(), pc, key, self.outgoing, self.view.muted)?;
+                for data in self.early.drain(..) {
+                    media.receive(&data)?;
+                }
+                self.media = Some(media);
+                self.since = Instant::now();
+                self.view.phase = Phase::Connecting;
+            }
+            Call::Discarded(_) | Call::Empty(_) => bail!("Вызов завершён"),
+            _ => {}
+        }
+        Ok(())
+    }
+    fn pump(&mut self) -> Result<bool> {
+        if let Some(media) = &mut self.media {
+            let online = media.pump()?;
+            if online && self.view.phase != Phase::Talking {
+                self.view.started.get_or_insert_with(Instant::now);
+                self.view.phase = Phase::Talking;
+                return Ok(true);
+            }
+            if !online && self.view.phase == Phase::Talking {
+                self.view.phase = Phase::Connecting;
+                self.since = Instant::now();
+                return Ok(true);
+            }
+        }
+        ensure!(
+            self.view.phase == Phase::Talking || self.since.elapsed().as_secs() < 55,
+            "Нет ответа"
+        );
+        Ok(false)
+    }
+    fn discard(&self, client: Client, reason: End) {
+        if self.view.id == 0 {
+            return;
+        }
+        let peer = self.peer();
+        let duration = self
+            .view
+            .started
+            .map_or(0, |t| t.elapsed().as_secs() as i32);
+        tokio::spawn(async move {
+            let _ = client
+                .invoke(&phone::DiscardCall {
+                    video: false,
+                    peer,
+                    duration,
+                    reason,
+                    connection_id: 0,
+                })
+                .await;
+        });
+    }
+}
+struct Controller {
+    client: Client,
+    active: Option<Active>,
+    incoming: bool,
+    events: std::sync::mpsc::Sender<Event>,
+    ctx: eframe::egui::Context,
+}
+impl Controller {
+    fn emit(&self, message: &str) {
+        let _ = self.events.send(Event::Voice(
+            self.active.as_ref().map(|a| a.view.clone()),
+            message.into(),
+        ));
+        self.ctx.request_repaint();
+    }
+    fn finish(&mut self, reason: Option<End>, message: &str) {
+        if let Some(a) = self.active.take()
+            && let Some(reason) = reason
+        {
+            a.discard(self.client.clone(), reason);
+        }
+        self.emit(message);
+    }
+    async fn command(&mut self, cmd: Command) -> Result<()> {
+        match cmd {
+            Command::Incoming(enabled) => {
+                self.incoming = enabled;
+                return Ok(());
+            }
+            Command::Start(id, peer)
+                if self.active.is_none() && id > 0 && peer.id.bare_id() == Some(id) =>
+            {
+                self.active = Some(Active::new(id, 0, 0, None));
+                self.emit("");
+                self.active
+                    .as_mut()
+                    .unwrap()
+                    .start(&self.client, peer)
+                    .await?;
+            }
+            Command::Update(call) => {
+                if let Call::Requested(r) = *call {
+                    if !self.incoming
+                        || self.active.is_some()
+                        || r.video
+                        || !supports(&r.protocol)
+                        || r.g_a_hash.len() != 32
+                        || !(-5..=45)
+                            .contains(&(chrono::Utc::now().timestamp() - i64::from(r.date)))
+                    {
+                        return Ok(());
+                    }
+                    let active = Active::new(r.admin_id, r.id, r.access_hash, Some(r.g_a_hash));
+                    let peer = active.peer();
+                    self.active = Some(active);
+                    let client = self.client.clone();
+                    tokio::spawn(async move {
+                        let _ = client.invoke(&phone::ReceivedCall { peer }).await;
+                    });
+                } else if let Some(a) = &mut self.active
+                    && call.id() == a.view.id
+                {
+                    if let Call::Discarded(d) = *call {
+                        self.finish(
+                            None,
+                            match d.reason {
+                                Some(End::Busy) => "Занято",
+                                Some(End::Missed) => "Нет ответа",
+                                _ => "Звонок завершён",
+                            },
+                        );
+                        return Ok(());
+                    }
+                    if a.view.phase == Phase::Incoming
+                        && matches!(*call, Call::Call(_) | Call::Accepted(_))
+                    {
+                        self.finish(None, "Звонок принят на другом устройстве");
+                        return Ok(());
+                    }
+                    a.update(&self.client, *call).await?;
+                } else {
+                    return Ok(());
+                }
+            }
+            Command::Start(..) => return Ok(()),
+            other => {
+                let Some(a) = &mut self.active else {
+                    return Ok(());
+                };
+                match other {
+                    Command::Signal(id, data) if id == a.view.id && data.len() <= 16384 => {
+                        if let Some(media) = &mut a.media {
+                            media.receive(&data)?;
+                        } else if a.early.len() < 64 {
+                            a.early.push(data);
+                        }
+                        return Ok(());
+                    }
+                    Command::Accept(id) if a.view.id == id && a.view.phase == Phase::Incoming => {
+                        a.view.phase = Phase::Connecting;
+                        a.since = Instant::now();
+                        self.emit("");
+                        self.active.as_mut().unwrap().accept(&self.client).await?;
+                    }
+                    Command::End(id) if id == a.view.id || (id == 0 && a.outgoing) => {
+                        let reason = if a.view.phase == Phase::Incoming {
+                            End::Busy
+                        } else {
+                            End::Hangup
+                        };
+                        self.finish(Some(reason), "Звонок завершён");
+                        return Ok(());
+                    }
+                    Command::Mute(id, off) if id == a.view.id => {
+                        a.view.muted = off;
+                        if let Some(media) = &mut a.media {
+                            media.mute(off);
+                        }
+                    }
+                    _ => return Ok(()),
+                }
+            }
+        }
+        self.emit("");
+        Ok(())
+    }
+}
+pub type Control = UnboundedSender<Command>;
+pub async fn run(
+    client: Client,
+    events: std::sync::mpsc::Sender<Event>,
+    ctx: eframe::egui::Context,
+    mut rx: UnboundedReceiver<Command>,
+) {
+    let mut actor = Controller {
+        client,
+        events,
+        ctx,
+        active: None,
+        incoming: false,
+    };
+    let mut timer = tokio::time::interval(Duration::from_millis(8));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        let result = tokio::select! {
+            cmd=rx.recv()=>{
+                let Some(cmd)=cmd else{break};
+                tokio::time::timeout(Duration::from_secs(16),actor.command(cmd)).await.unwrap_or_else(|_|Err(anyhow::anyhow!("Telegram не ответил")))
+            }
+            _=timer.tick(),if actor.active.is_some()=>{
+                match actor.active.as_mut().unwrap().pump(){
+                    Ok(true)=>{actor.emit("");Ok(())}
+                    Ok(false)=>Ok(()),
+                    Err(err)=>Err(err)
+                }
+            }
+        };
+        if let Err(e) = result {
+            actor.finish(
+                Some(End::Disconnect),
+                &format!("Не удалось продолжить звонок. {e}"),
+            );
+        }
+    }
+}
+
+#[cfg(any(test, feature = "preview"))]
+pub fn preview(peer: i64, incoming: bool) -> View {
+    View {
+        peer,
+        id: 42,
+        phase: if incoming {
+            Phase::Incoming
+        } else {
+            Phase::Talking
+        },
+        muted: false,
+        started: (!incoming).then(Instant::now),
+        emoji: if incoming {
+            String::new()
+        } else {
+            "🍎  🐈  🌍  🌙".into()
+        },
+    }
+}
+
+#[test]
+fn supported_versions_only() {
+    assert!(supports(&protocol()));
+    let e::PhoneCallProtocol::Protocol(mut other) = protocol();
+    other.library_versions = vec!["2.4.4".into()];
+    assert!(!supports(&other.into()));
+}
+
+#[test]
+fn call_state_does_not_finish_pending_chat_fetch() {
+    let mut app = crate::test_app();
+    app.demo();
+    let ctx = eframe::egui::Context::default();
+    let (events, rx) = std::sync::mpsc::channel();
+    app.link.rx = rx;
+    let (tx, mut commands) = tokio::sync::mpsc::unbounded_channel();
+    app.pending = Some(crate::Request::History(1, 0, false));
+    events.send(Event::VoiceReady(tx)).unwrap();
+    events
+        .send(Event::Voice(Some(preview(1, false)), String::new()))
+        .unwrap();
+    app.update_network(&ctx);
+    assert!(app.account.call.is_some());
+    assert!(matches!(commands.try_recv(), Ok(Command::Incoming(false))));
+    events.send(Event::Voice(None, String::new())).unwrap();
+    app.update_network(&ctx);
+    assert!(app.account.call.is_none());
+    assert!(matches!(
+        app.pending,
+        Some(crate::Request::History(1, 0, false))
+    ));
+}
