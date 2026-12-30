@@ -64,7 +64,7 @@ pub struct Settings {
     pub curve: u8,
     pub blur: u8,
     pub frost: bool,
-    #[serde(rename = "static_wallpaper")]
+    #[serde(rename = "static_wallpaper_opt_in")]
     pub wallpaper: bool,
     pub system_acrylic: bool,
     pub color: [u8; 3],
@@ -436,7 +436,9 @@ fn theme_settings_round_trip() {
     }
     let old: Settings = serde_json::from_str(r#"{"ghost":true,"wallpaper":true}"#).unwrap();
     assert!(!old.wallpaper && old.frost);
-    let selected: Settings = serde_json::from_str(r#"{"static_wallpaper":true}"#).unwrap();
+    let previous: Settings = serde_json::from_str(r#"{"static_wallpaper":true,"blur":1}"#).unwrap();
+    assert!(!previous.wallpaper);
+    let selected: Settings = serde_json::from_str(r#"{"static_wallpaper_opt_in":true}"#).unwrap();
     assert!(selected.wallpaper);
     assert!(old.ghost && !old.auto && !old.keep_deleted);
 }

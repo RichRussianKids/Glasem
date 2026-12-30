@@ -208,7 +208,22 @@ impl Glasem {
         let mut prefs: Settings = storage::path("preferences.json")
             .ok()
             .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|b| {
+                let mut p: Settings = serde_json::from_slice(&b).ok()?;
+                if serde_json::from_slice::<serde_json::Value>(&b)
+                    .ok()?
+                    .get("static_wallpaper")
+                    .and_then(|v| v.as_bool())
+                    == Some(true)
+                {
+                    p.frost = true;
+                    p.system_acrylic = false;
+                    if p.blur <= 1 {
+                        p.blur = Settings::default().blur;
+                    }
+                }
+                Some(p)
+            })
             .unwrap_or_default();
         lang::set(prefs.russian);
         if matches!(prefs.edit_label.as_str(), "edited  " | "изм.  ") {

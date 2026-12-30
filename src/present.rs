@@ -213,21 +213,7 @@ pub fn shape(
         if let Some(r) = player {
             mask.extend(crate::air::regions(&[r], 0., scale));
         }
-        let overlays = ctx.memory(|m| {
-            m.areas()
-                .visible_layer_ids()
-                .into_iter()
-                .filter(|layer| layer.order != Order::Background)
-                .filter_map(|layer| m.area_rect(layer.id))
-                .map(|r| r.expand(1.).intersect(ctx.content_rect()))
-                .filter(|r| {
-                    r.is_positive()
-                        && !panels
-                            .iter()
-                            .any(|panel| panel.shrink(corner).contains_rect(*r))
-                })
-                .collect::<Vec<_>>()
-        });
+        let overlays = overlay_rects(ctx, panels, corner);
         mask.extend(crate::air::regions(&overlays, 6., scale));
         mask.sort_unstable();
         mask.dedup();
@@ -517,4 +503,45 @@ pub fn popup(ui: &mut Ui, prefs: ([u8; 3], u8, u8), content: impl FnOnce(&mut Ui
             callback: Arc::new(cb),
         },
     );
+}
+
+fn overlay_rects(ctx: &Context, panels: &[Rect], corner: f32) -> Vec<Rect> {
+    // Context access inside memory() would recursively lock egui when an overlay appears.
+    let screen = ctx.content_rect();
+    ctx.memory(|m| {
+        m.areas()
+            .visible_layer_ids()
+            .into_iter()
+            .filter(|layer| layer.order != Order::Background)
+            .filter_map(|layer| m.area_rect(layer.id))
+            .map(|r| r.expand(1.).intersect(screen))
+            .filter(|r| {
+                r.is_positive()
+                    && !panels
+                        .iter()
+                        .any(|panel| panel.shrink(corner).contains_rect(*r))
+            })
+            .collect::<Vec<_>>()
+    })
+}
+#[test]
+fn popup_inside_gap_is_not_clipped_or_deadlocked() {
+    let ctx = Context::default();
+    for _ in 0..3 {
+        let _ = ctx.run(Default::default(), |ctx| {
+            Area::new(Id::new("popup-test"))
+                .order(Order::Foreground)
+                .fixed_pos(pos2(40., 40.))
+                .show(ctx, |ui| {
+                    ui.set_min_size(vec2(140., 100.));
+                    ui.label("Test");
+                });
+        });
+    }
+    let rects = overlay_rects(
+        &ctx,
+        &[Rect::from_min_size(Pos2::ZERO, vec2(55., 800.))],
+        10.,
+    );
+    assert!(rects.iter().any(|r| r.contains(pos2(80., 80.))));
 }
