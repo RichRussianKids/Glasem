@@ -40,6 +40,9 @@ use std::{
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub enum Request {
+    Manage(i64, crate::dialog::Action),
+    Global(String),
+    Remember(i64, PeerRef),
     CopyPhoto(i64, i32),
     Browse(i64, u64, crate::browse::Mode),
     GiftMotion(
@@ -75,6 +78,9 @@ pub enum Request {
     SavedCounts(i64),
 }
 pub enum Event {
+    Managed(i64, crate::dialog::Action),
+    Reader(i64, Vec<Bubble>),
+    Global(String, crate::global::Page),
     Clipboard(image::RgbaImage),
     Browse(i64, u64, Option<Vec<Bubble>>),
     Gifts(u64, Option<crate::gifts::Page>),
@@ -207,6 +213,15 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
                     continue;
                 }
                 while worker.jobs.try_join_next().is_some(){}
+if let Request::Remember(id,p)=request{worker.peers.insert(id,p);continue;}
+if let Request::Global(q)=request{
+if let Some(task)=worker.search_task.take(){task.abort();}
+if !q.is_empty()&&let Ok(c)=worker.client(){
+let events=events.clone();let ctx=ctx.clone();let tx=worker.avatar_tx.clone();
+worker.search_task=Some(tokio::spawn(async move{
+let page=tokio::time::timeout(Duration::from_secs(18),crate::global::fetch(c,&q,tx)).await.unwrap_or_default();
+let _=events.send(Event::Global(q,page));ctx.request_repaint();}));}
+continue;}
 if let Request::Browse(id,seq,mode)=request{
 if let Some(active)=worker.browse_task.take(){active.abort();}
 let target=(worker.client(),worker.peer(id));
@@ -364,6 +379,7 @@ struct Worker {
     filters: Vec<tl::enums::DialogFilter>,
     filter_time: Option<std::time::Instant>,
     avatar_tx: Option<UnboundedSender<(i64, Peer)>>,
+    search_task: Option<tokio::task::JoinHandle<()>>,
     browse_task: Option<tokio::task::JoinHandle<()>>,
     profile_task: Option<tokio::task::JoinHandle<()>>,
     jobs: tokio::task::JoinSet<()>,
@@ -387,6 +403,9 @@ impl Drop for Worker {
         }
         if let Some(t) = self.gallery_task.take() {
             t.abort();
+        }
+        if let Some(task) = self.search_task.take() {
+            task.abort();
         }
         if let Some(task) = self.browse_task.take() {
             task.abort();
@@ -758,6 +777,10 @@ impl Worker {
                 crate::profile::change(self.client()?, self.peer(id)?, &change).await?;
                 Ok(Event::Changed(id, change))
             }
+            Request::Manage(id, a) => {
+                self.filter_time = None;
+                crate::dialog::apply(self.client()?, self.peer(id)?, a).await
+            }
             Request::Mark(id, read) => {
                 let client = self.client()?;
                 let peer = self.peer(id)?;
@@ -932,7 +955,7 @@ impl Worker {
                         },
                         own_dialog: matches!(d.peer(),Peer::User(u) if u.is_self()),
                         bot: matches!(d.peer(),Peer::User(u) if u.is_bot()),
-                        archived,
+                        pinned:matches!(&d.raw,tl::enums::Dialog::Dialog(x) if x.pinned), archived,
                         folders: self
                             .filters
                             .iter()
@@ -1029,7 +1052,9 @@ impl Worker {
                     tokio::task::spawn_blocking(move || crate::gallery::track(data)).await??;
                 Ok(Event::Audio(id, mid, track, title))
             }
-            Request::Browse(..)
+            Request::Global(..)
+            | Request::Remember(..)
+            | Request::Browse(..)
             | Request::GiftMotion(..)
             | Request::Gifts(..)
             | Request::Download(..)

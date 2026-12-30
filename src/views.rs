@@ -60,9 +60,12 @@ impl Glasem {
                 );
             }
             if self.pending.is_some() {
-                ui.put(
-                    Rect::from_center_size(r.right_center() - vec2(18., 0.), Vec2::splat(18.)),
-                    Spinner::new().color(MINT),
+                ui.painter().line_segment(
+                    [
+                        r.right_center() - vec2(23., 0.),
+                        r.right_center() - vec2(13., 0.),
+                    ],
+                    Stroke::new(2_f32, self.prefs.accent()),
                 );
             }
             let max = || {
@@ -281,15 +284,14 @@ impl Glasem {
                     save|=ui.add(Slider::new(&mut self.prefs.message_radius,0..=22).text("Углы сообщений")).changed();
                     save|=ui.add(Slider::new(&mut self.prefs.avatar_radius,0..=22).text("Углы аватаров")).changed();
                     save|=ui.checkbox(&mut self.prefs.frost,"Размытие").changed();
-                    if !self.prefs.wallpaper{save|=ui.checkbox(&mut self.prefs.system_acrylic,"Системный Acrylic").changed();ui.weak("Сменить режим стекла  ·  Ctrl + Shift + B");}
+                    if !self.prefs.wallpaper{if ui.checkbox(&mut self.prefs.system_acrylic,"Системный Acrylic").changed(){self.prefs.frost=true;save=true;}ui.weak("Сменить режим стекла  ·  Ctrl + Shift + B");}
                     ui.horizontal(|ui|{
                         save|=ui.selectable_value(&mut self.prefs.wallpaper,false,"Живой фон").changed();
                         save|=ui.selectable_value(&mut self.prefs.wallpaper,true,"Статичные обои").changed();
                     });
                     if !self.prefs.wallpaper&&self.prefs.frost&&!self.acrylic{ui.small("Windows не включила размытие. Проверьте эффекты прозрачности.");}
-                    if self.prefs.wallpaper||!self.system_blur.fallback(){
-                        save|=ui.add_enabled(self.prefs.frost,Slider::new(&mut self.prefs.blur,1..=48).suffix(" px").text("Сила размытия")).changed();
-                    }else{ui.small("Используется системный Acrylic с фиксированным радиусом.");}
+                    ui.horizontal(|ui|{save|=ui.color_edit_button_srgb(&mut self.prefs.accent_rgb).changed();save|=ui.add(Slider::new(&mut self.prefs.accent_alpha,0..=100).suffix("%").text("Непрозрачность акцента")).changed();});if ui.add(Slider::new(&mut self.prefs.blur,1..=48).suffix(" px").text("Сила размытия")).changed(){self.prefs.frost=true;self.prefs.system_acrylic=false;save=true;}
+if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.system_acrylic{"Acrylic · переместите ползунок для перехода в Air"}else{"Air недоступен. Windows использует фиксированный радиус."});}
                     ui.horizontal(|ui|{
                         save|=ui.color_edit_button_srgb(&mut self.prefs.color).changed();
                         save|=ui.add(Slider::new(&mut self.prefs.tint,0..=80).suffix("%").text("Tint")).changed();
@@ -313,7 +315,7 @@ impl Glasem {
                 if ui.button("Сбросить оформление").clicked(){
                     let p=&mut self.prefs;
                     let d=Settings::default();
-                    p.menu_alpha=d.menu_alpha;p.menu_color=d.menu_color;p.menu_blur=d.menu_blur;
+                    p.accent_rgb=d.accent_rgb;p.accent_alpha=d.accent_alpha;p.menu_alpha=d.menu_alpha;p.menu_color=d.menu_color;p.menu_blur=d.menu_blur;
                     p.layout=d.layout;p.zoom=d.zoom;p.curve=d.curve;p.blur=d.blur;p.wallpaper=d.wallpaper;
                     p.color=d.color;p.tint=d.tint;p.frost=d.frost;p.opacity=d.opacity;p.size=d.size;
                     p.avatar_radius=d.avatar_radius;p.message_radius=d.message_radius;save=true;
@@ -455,7 +457,13 @@ impl Glasem {
                 if self.tab!=3 && ui.add_sized([ui.available_width(),38.],Button::new(RichText::new("Готово").color(MINT)).corner_radius(14).fill(tint(72,196,171,32))).clicked(){self.open_settings(3);}
             });
         self.settings &= open;
+        let dirty = Id::new("preferences-dirty");
         if save {
+            ctx.data_mut(|d| d.insert_temp(dirty, true));
+        }
+        if !ctx.input(|i| i.pointer.any_down())
+            && ctx.data_mut(|d| d.remove_temp::<bool>(dirty)).is_some()
+        {
             self.save_prefs();
         }
     }
@@ -464,7 +472,13 @@ impl Glasem {
         if self.prefs.layout == LayoutMode::Telegram {
             self.embedded_folders(ui);
         }
-        if !self.compact {
+        if self.compact {
+            ui.vertical_centered(|ui| {
+                if icon(ui, "search", "Поиск · Ctrl+F", false) {
+                    self.start_search(ui.ctx());
+                }
+            });
+        } else {
             ui.add_space(5.);
             Frame::NONE
                 .corner_radius(8)
@@ -474,16 +488,23 @@ impl Glasem {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 3.;
                         if icon(ui, "search", "Поиск диалогов", false) {
-                            ui.memory_mut(|m| m.request_focus(Id::new("query")));
+                            self.start_search(ui.ctx());
                         }
-                        ui.add(
+                        let input = ui.add(
                             TextEdit::singleline(&mut self.account.query)
                                 .id(Id::new("query"))
                                 .hint_text("Поиск")
                                 .frame(false)
                                 .desired_width((ui.available_width() - 63.).max(40.)),
                         );
-                        if self.account.stage == Stage::Demo {
+                        if input.changed() {
+                            self.account.global.open = true;
+                        }
+                        if self.account.global.open {
+                            if icon(ui, "close", "Закрыть поиск", false) {
+                                self.close_search();
+                            }
+                        } else if self.account.stage == Stage::Demo {
                             if ui.small_button("Вход").clicked() {
                                 self.account = Account::default();
                                 self.request(Request::Restore);
@@ -504,30 +525,36 @@ impl Glasem {
                 });
         }
         ui.add_space(10.);
+        self.search_tick(ui);
+        let mut hit = None;
         let q = self.account.query.trim().to_lowercase();
         let mut clicked = None;
         let mut profile = None;
         ScrollArea::vertical()
-            .id_salt("dialogs")
+            .id_salt(("dialogs", &q))
             .auto_shrink(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.;
                 let mut shown = 0;
                 for chat in &self.account.chats {
-                    if !chat.name.to_lowercase().contains(&q)
-                        || !folders::visible(chat, self.account.filter)
-                    {
+                    if if q.is_empty() {
+                        !folders::visible(chat, self.account.filter)
+                    } else {
+                        !global::matches(chat, &q)
+                    } {
                         continue;
                     }
                     shown += 1;
                     let active = Some(chat.id) == self.account.selected;
-                    let (r, response) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), if self.compact { 60. } else { 57. }),
-                        Sense::click(),
-                    );
+                    let (_, r) = ui.allocate_space(vec2(
+                        ui.available_width(),
+                        if self.compact { 60. } else { 57. },
+                    ));
                     if !ui.is_rect_visible(r) {
                         continue;
                     }
+                    let response =
+                        ui.interact(r, ui.id().with(("dialog", chat.id)), Sense::click());
                     let p = ui.painter();
                     let anim =
                         ui.ctx()
@@ -537,7 +564,7 @@ impl Glasem {
                         response.hovered(),
                         0.12,
                     );
-                    p.rect_filled(r, 15, tint(5, 14, 29, (anim * 96.) as u8));
+                    p.rect_filled(r, 15, self.prefs.accent().gamma_multiply(anim * 0.23));
                     p.rect_filled(r, 15, white((hover * 18.) as u8));
                     Popup::context_menu(&response)
                         .frame(Frame::NONE)
@@ -550,18 +577,15 @@ impl Glasem {
                                     self.prefs.menu_blur,
                                 ),
                                 |ui| {
-                                    if ui.button("Профиль").clicked() {
-                                        profile = Some(chat.clone());
-                                        ui.close();
+                                    if let Some(a) = dialog::menu(ui, chat, &self.account.folders) {
+                                        self.account.dialog.choice = Some((chat.clone(), a));
                                     }
                                 },
                             )
                         });
                     if self.compact {
                         self.portrait(ui, r.center(), 22., chat);
-                        if !self.prefs.hide_unread && chat.unread > 0 {
-                            p.circle_filled(r.center() + vec2(16., 16.), 6., MINT);
-                        }
+
                         if response.on_hover_text(&chat.name).clicked() {
                             clicked = Some(chat.id);
                         }
@@ -569,10 +593,7 @@ impl Glasem {
                     }
                     let center = r.left_center() + vec2(27., 0.);
                     self.portrait(ui, center, 22., chat);
-                    if chat.online() {
-                        p.circle_filled(center + vec2(15., 15.), 6., DEEP);
-                        p.circle_filled(center + vec2(15., 15.), 4.5, MINT);
-                    }
+
                     if response.clicked()
                         && response
                             .interact_pointer_pos()
@@ -611,7 +632,7 @@ impl Glasem {
                         &chat.time,
                         11.5,
                         false,
-                        if active { MINT } else { DIM },
+                        if active { self.prefs.accent() } else { DIM },
                     );
                     if !self.prefs.hide_unread && chat.unread > 0 {
                         let b = Rect::from_center_size(
@@ -639,17 +660,26 @@ impl Glasem {
                         clicked = Some(chat.id);
                     }
                 }
-                if shown == 0 && self.pending.is_none() {
+                if !q.is_empty() && self.account.stage == Stage::Chats {
+                    hit = self.results(ui);
+                } else if shown == 0 && self.pending.is_none() {
                     ui.label("Чаты не найдены");
                 }
                 if matches!(self.pending, Some(Request::Dialogs(true))) {
                     ui.spinner();
                 }
             });
+        if let Some((ch, mid)) = hit {
+            self.open_hit(ch, mid);
+            return;
+        }
         if let Some(chat) = profile {
             self.open_profile(&chat);
         }
         if let Some(id) = clicked {
+            if self.account.global.open {
+                self.close_search();
+            }
             self.select(id);
         }
     }

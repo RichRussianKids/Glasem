@@ -8,11 +8,13 @@ mod audio;
 mod backdrop;
 mod browse;
 mod calls;
+mod dialog;
 mod emoji;
 mod folders;
 mod gallery;
 mod gift_motion;
 mod gifts;
+mod global;
 mod layout;
 mod links;
 mod message_menu;
@@ -99,6 +101,8 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    dialog: dialog::State,
+    global: global::State,
     browser: browse::Browser,
     gifts: Option<gifts::Gallery>,
     identity: Option<Box<profile::Details>>,
@@ -207,6 +211,43 @@ impl Glasem {
         }
         this
     }
+    fn search_shortcut(&mut self, ctx: &Context) {
+        let shortcut = ctx.input_mut(|i| {
+            let mut shortcut = None;
+            i.events.retain(|e| {
+                if let eframe::egui::Event::Key {
+                    key,
+                    physical_key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = e
+                    && modifiers.ctrl
+                    && !modifiers.alt
+                    && (*key == Key::F || *physical_key == Some(Key::F))
+                {
+                    shortcut = Some(modifiers.shift);
+                    return false;
+                }
+                true
+            });
+            shortcut
+        });
+        if shortcut == Some(false) && matches!(self.account.stage, Stage::Demo | Stage::Chats) {
+            self.start_search(ctx);
+        }
+
+        if self.account.selected.is_some()
+            && self.account.profile.is_none()
+            && !self.settings
+            && shortcut == Some(true)
+        {
+            self.account.browser = Default::default();
+            self.close_search();
+            self.account.find = Some(String::new());
+            ctx.memory_mut(|m| m.request_focus(Id::new("thread-find")));
+        }
+    }
     fn save_prefs(&mut self) {
         let was_ghost = self.link.ghost.load(std::sync::atomic::Ordering::Acquire);
         self.link
@@ -264,7 +305,10 @@ impl Glasem {
         self.request(Request::Dialogs(false));
     }
     fn select(&mut self, id: i64) {
-        if matches!(self.pending, Some(Request::Dialogs(_))) {
+        if matches!(
+            self.pending,
+            Some(Request::Dialogs(_) | Request::History(..))
+        ) {
             self.account.queued = Some(id);
             return;
         }
@@ -299,6 +343,13 @@ impl Glasem {
             self.account.messages.clear();
             self.account.photos.clear();
             self.request(Request::History(id, 0, !self.prefs.ghost));
+            if let Some((peer, mid)) = self.account.global.jump.take()
+                && peer == id
+            {
+                self.account
+                    .browser
+                    .request(id, browse::Mode::Around(mid), &self.link);
+            }
         }
     }
     fn update_network(&mut self, ctx: &Context) {
@@ -323,12 +374,22 @@ impl Glasem {
                     | Event::DownloadFailed(_)
                     | Event::ReactionIcon(..)
                     | Event::Gifts(..)
+                    | Event::Global(..)
                     | Event::Browse(..)
                     | Event::Gallery(..)
             ) {
                 self.pending = None;
             }
             match event {
+                Event::Global(q, page) => self.account.global.accept(q, page),
+                Event::Managed(id, a) => self.managed(id, a),
+                Event::Reader(id, rows) => {
+                    if let Some((c, v)) = &mut self.account.dialog.reader
+                        && c.id == id
+                    {
+                        *v = rows;
+                    }
+                }
                 Event::Resolved(c) => {
                     let id = c.id;
                     if let Some(old) = self.account.chats.iter_mut().find(|x| x.id == id) {
@@ -449,7 +510,7 @@ impl Glasem {
                 }
                 Event::DownloadFailed(e) => self.error = e,
                 Event::Downloaded => {
-                    self.error = "Файл сохранён".into();
+                    self.account.notice = Some((Instant::now(), "Файл сохранён"));
                     if let Some(c) = self.account.profile.as_mut() {
                         c.saved = true;
                     }
@@ -697,6 +758,10 @@ impl Glasem {
                     {
                         chat.unread = 0;
                     }
+                    if let Some(next) = self.account.queued.take() {
+                        self.select(next);
+                        continue;
+                    }
                     let msgs = self.account.messages.entry(id).or_default();
                     if before != 0 || msgs.is_empty() {
                         self.account.exhausted = rows.len() < 50;
@@ -755,7 +820,7 @@ impl Glasem {
             }
         }
         if self.account.stage == Stage::Qr && self.pending.is_none() {
-            if Instant::now() >= self.next_sync {
+            if self.account.dialog.choice.is_none() && Instant::now() >= self.next_sync {
                 self.request(Request::PollQr);
             }
             ctx.request_repaint_after(Duration::from_millis(200));
@@ -769,7 +834,11 @@ impl Glasem {
             {
                 self.request(Request::Resolve(name));
             }
-            if self.account.more && self.pending.is_none() && self.error.is_empty() {
+            if self.account.dialog.choice.is_none()
+                && self.account.more
+                && self.pending.is_none()
+                && self.error.is_empty()
+            {
                 self.account.more = false;
                 self.request(Request::Dialogs(true));
             }
@@ -897,6 +966,12 @@ impl eframe::App for Glasem {
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         present::begin(ctx);
         self.update_network(ctx);
+        if ctx.style().visuals.hyperlink_color != self.prefs.accent() {
+            ctx.style_mut(|s| {
+                s.visuals.hyperlink_color = self.prefs.accent();
+                s.visuals.selection.bg_fill = self.prefs.accent().gamma_multiply(0.4);
+            });
+        }
         #[cfg(feature = "preview")]
         if matches!(self.account.stage, Stage::Demo | Stage::Login) {
             self.preview(ctx);
@@ -909,22 +984,27 @@ impl eframe::App for Glasem {
             present::schedule(ctx, frame, ctx.content_rect());
             return;
         }
-        let native = !self.prefs.wallpaper && self.prefs.frost;
-        if self.account.selected.is_some()
-            && self.account.profile.is_none()
-            && !self.settings
-            && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::F))
-        {
-            self.account.browser = Default::default();
-            self.account.find = Some(String::new());
-            ctx.memory_mut(|m| m.request_focus(Id::new("thread-find")));
-        }
+        self.search_shortcut(ctx);
         let manual=ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::B)||i.events.iter().any(|e|matches!(e,eframe::egui::Event::Key{physical_key:Some(Key::B),pressed:true,repeat:false,modifiers,..} if modifiers.ctrl && modifiers.shift)));
         let key = Id::new("layer-ready");
         let start = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(key, Instant::now));
         let startup = Id::new("layer-initialized");
-        if manual && !self.prefs.wallpaper {
-            self.prefs.system_acrylic = !self.prefs.system_acrylic;
+        if manual {
+            self.prefs.system_acrylic =
+                self.prefs.frost && !self.prefs.wallpaper && !self.prefs.system_acrylic;
+            self.prefs.frost = true;
+            self.prefs.wallpaper = false;
+            if self.prefs.blur == 0 {
+                self.prefs.blur = 18;
+            }
+            self.account.notice = Some((
+                Instant::now(),
+                if self.prefs.system_acrylic {
+                    "Системный Acrylic"
+                } else {
+                    "Живой фон · Air"
+                },
+            ));
             self.save_prefs();
         }
         let mut reset = self.system_blur.set_compat(self.prefs.system_acrylic) || manual;
@@ -984,6 +1064,8 @@ impl eframe::App for Glasem {
             } else if self.settings {
                 self.settings = false;
                 self.confirm_exit = false;
+            } else if self.account.global.open || !self.account.query.is_empty() {
+                self.close_search();
             } else {
                 self.account.browser.back(&mut self.account.find);
             }
@@ -1010,20 +1092,29 @@ impl eframe::App for Glasem {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         if !self.error.is_empty() {
-            TopBottomPanel::bottom("error")
-                .frame(Frame::NONE.fill(tint(110, 40, 52, 234)).inner_margin(10))
+            Area::new(Id::new("error"))
+                .order(Order::Foreground)
+                .anchor(Align2::CENTER_BOTTOM, vec2(0., -50.))
                 .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        if icon(ui, "close", "Закрыть", false) {
-                            self.error.clear();
-                        }
-                        ui.label(&self.error);
-                    });
+                    ui.set_max_width(430.);
+                    Frame::NONE
+                        .fill(tint(110, 40, 52, 244))
+                        .corner_radius(14)
+                        .inner_margin(10)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if icon(ui, "close", "Закрыть", false) {
+                                    self.error.clear();
+                                }
+                                ui.label(&self.error);
+                            });
+                        });
                 });
         }
         if matches!(self.account.stage, Stage::Demo | Stage::Chats) {
             self.workspace(ctx);
             self.profile_view(ctx);
+            self.dialogs_ui(ctx);
         } else {
             CentralPanel::default()
                 .frame(Frame::NONE)
@@ -1067,7 +1158,11 @@ impl eframe::App for Glasem {
         self.acrylic = self.system_blur.update(
             frame,
             &panels,
-            if native { self.prefs.blur } else { 0 },
+            if !self.prefs.wallpaper && self.prefs.frost {
+                self.prefs.blur.clamp(1, 48)
+            } else {
+                0
+            },
             self.prefs.curve as f32,
             ctx.pixels_per_point(),
         );

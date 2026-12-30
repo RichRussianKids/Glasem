@@ -152,7 +152,13 @@ impl Glasem {
                     0.12,
                 );
                 let col = white((171. + progress * 84. + hover * 22.).min(255.) as u8);
-                p.rect_filled(r, 11, white((progress * 32. + hover * 13.) as u8));
+                p.rect_filled(
+                    r,
+                    11,
+                    self.prefs
+                        .accent()
+                        .gamma_multiply(progress * 0.23 + hover * 0.1),
+                );
                 let c = if across {
                     r.left_center() + vec2(17., 0.)
                 } else {
@@ -259,7 +265,9 @@ impl Glasem {
         } else {
             SidePanel::left("chat-list-l")
         };
-        let width = if self.compact {
+        let width = if self.account.global.open {
+            (ctx.content_rect().width() * 0.32).clamp(280., 392.)
+        } else if self.compact {
             88.
         } else {
             (ctx.content_rect().width() * 0.213).clamp(231., 338.)
@@ -276,7 +284,8 @@ impl Glasem {
     }
     pub fn workspace(&mut self, ctx: &Context) {
         let mode = self.prefs.layout;
-        self.compact = mode == Compact || ctx.content_rect().width() < 760.;
+        self.compact =
+            (mode == Compact || ctx.content_rect().width() < 760.) && !self.account.global.open;
         match mode {
             LayoutMode::Glasem => {
                 self.rail(ctx, false);

@@ -67,6 +67,7 @@ pub struct Air {
     _target: DesktopWindowTarget,
     c: Compositor,
     _queue: Option<DispatcherQueueController>,
+    brush: Option<CompositionEffectBrush>,
     last: Vec<Rect>,
     radius: u8,
     corner: f32,
@@ -115,6 +116,7 @@ impl Air {
             _target: target,
             c,
             _queue: queue,
+            brush: None,
             last: vec![],
             radius: 0,
             corner: 0.,
@@ -124,9 +126,13 @@ impl Air {
     pub fn render(&mut self, rects: &[Rect], radius: u8, corner: f32, scale: f32) -> Result<()> {
         let shown = self.layer.sync(radius > 0);
         if shown {
+            self.brush = None;
+            self.last.clear();
             self.refresh = Some(std::time::Instant::now());
         }
-        if let Some(t) = self.refresh {
+        if let Some(t) = self.refresh
+            && (shown || t.elapsed().as_millis() > 500)
+        {
             for handle in [self.layer.front, self.layer.back] {
                 let none = 1i32;
                 unsafe {
@@ -163,14 +169,18 @@ impl Air {
         let children = self.root.Children()?;
         children.RemoveAll()?;
         if radius > 0 {
-            let name = HSTRING::from("desktop");
-            let effect: IGraphicsEffect = Blur {
-                source: CompositionEffectSourceParameter::Create(&name)?,
-                radius: radius as f32,
+            if self.brush.is_none() || self.radius != radius {
+                let name = HSTRING::from("desktop");
+                let effect: IGraphicsEffect = Blur {
+                    source: CompositionEffectSourceParameter::Create(&name)?,
+                    radius: radius as f32,
+                }
+                .into();
+                let brush = self.c.CreateEffectFactory(&effect)?.CreateBrush()?;
+                brush.SetSourceParameter(&name, &self.c.CreateHostBackdropBrush()?)?;
+                self.brush = Some(brush);
             }
-            .into();
-            let brush = self.c.CreateEffectFactory(&effect)?.CreateBrush()?;
-            brush.SetSourceParameter(&name, &self.c.CreateHostBackdropBrush()?)?;
+            let brush = self.brush.as_ref().unwrap();
             for r in rects.iter().filter(|r| r.is_positive()) {
                 let sprite = self.c.CreateSpriteVisual()?;
                 let size = Vector2 {
@@ -188,7 +198,7 @@ impl Air {
                 let cr = (corner * scale).min(size.X.min(size.Y) * 0.5);
                 shape.SetCornerRadius(Vector2 { X: cr, Y: cr })?;
                 sprite.SetClip(&self.c.CreateGeometricClipWithGeometry(&shape)?)?;
-                sprite.SetBrush(&brush)?;
+                sprite.SetBrush(brush)?;
                 children.InsertAtTop(&sprite)?;
             }
         }
@@ -199,6 +209,7 @@ impl Air {
         Ok(())
     }
     pub fn invalidate(&mut self) {
+        self.brush = None;
         self.refresh = Some(std::time::Instant::now());
         self.last.clear();
     }

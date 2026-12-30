@@ -23,7 +23,19 @@ fn draw(response: &Response, kind: &str) {
     let col = if response.hovered() { MINT } else { DIM };
     if matches!(
         kind,
-        "archive" | "user" | "phone" | "folder" | "settings" | "ghost" | "more"
+        "device"
+            | "bell"
+            | "muted"
+            | "read"
+            | "clear"
+            | "leave"
+            | "archive"
+            | "user"
+            | "phone"
+            | "folder"
+            | "settings"
+            | "ghost"
+            | "more"
     ) {
         crate::art::glyph(&p, center, kind, col);
         return;

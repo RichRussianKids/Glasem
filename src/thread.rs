@@ -98,7 +98,11 @@ impl Glasem {
                         },
                         13.,
                         false,
-                        if chat.online() { MINT } else { DIM },
+                        if chat.online() {
+                            self.prefs.accent()
+                        } else {
+                            DIM
+                        },
                     );
                     if header.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         self.open_profile(&chat);
@@ -171,7 +175,7 @@ impl Glasem {
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
                                     ui.set_width((ui.available_width() - 50.).max(50.));
-                                    ui.colored_label(MINT, "Закреплённое сообщение");
+                                    ui.colored_label(self.prefs.accent(), "Закреплённое сообщение");
                                     if ui
                                         .add(Label::new(text).truncate().sense(Sense::click()))
                                         .clicked()
@@ -350,7 +354,7 @@ let body=Frame::NONE
                                                             self.prefs.display(&m.sender),
                                                         )
                                                         .font(font(14., true))
-                                                        .color(MINT),
+                                                        .color(self.prefs.accent()),
                                                     );
                                                 }
                                                 if m.deleted {
@@ -364,7 +368,7 @@ let body=Frame::NONE
                                                         .iter()
                                                         .find(|r| r.id == mid && visible(r))
                                                         .map(|r|links::preview(&r.text,&r.entities)).unwrap_or_else(||"Ответ на сообщение".into());
-let quote_hit=ui.label(RichText::new(format!("│  {}",snippet(&self.prefs.display(&quote),48))).size(13.).color(MINT));
+let quote_hit=ui.label(RichText::new(format!("│  {}",snippet(&self.prefs.display(&quote),48))).size(13.).color(self.prefs.accent()));
 if quote_hit.contains_pointer(){quoted=Some(mid);ui.ctx().set_cursor_icon(CursorIcon::PointingHand);}
                                                 }
                                                 let mut lookup=|mid:i32,visible:bool|{let key=(id,mid);let cached=self.account.previews.get(&key);if visible&&!demo&&cached.is_none()&&self.account.loading.len()<3&&self.account.loading.insert(key){let _=self.link.tx.send(Request::Preview(id,mid));}self.account.photos.get(&key).or_else(||cached.and_then(Option::as_ref)).cloned()};
@@ -445,7 +449,7 @@ if ui.rect_contains_pointer(r){ui.ctx().set_cursor_icon(CursorIcon::PointingHand
                                                     ui.label(
                                                         RichText::new(&m.reactions)
                                                             .size(14.)
-                                                            .color(MINT),
+                                                            .color(self.prefs.accent()),
                                                     );
                                                 }
                                                 let time = format!(
@@ -489,7 +493,7 @@ if m.poll.is_some()||m.audio.is_some(){hit.min.y=hit.max.y-20.;}
 let bubble_response=ui.interact(hit,Id::new(("menu",id,m.id)),Sense::click());
 if group.iter().any(|b|Some(b.id)==center){bubble_response.scroll_to_me(Some(Align::Center));located=true;}
 if let Some((mid,t))=flash && group.iter().any(|b|b.id==mid) && t.elapsed().as_secs_f32()<1.6{
-ui.painter().rect_stroke(body.response.rect.expand(2.),12,Stroke::new(1.5_f32,MINT.gamma_multiply((1.-t.elapsed().as_secs_f32()/1.6).max(0.))),StrokeKind::Outside);ctx.request_repaint();}
+ui.painter().rect_stroke(body.response.rect.expand(2.),12,Stroke::new(1.5_f32,self.prefs.accent().gamma_multiply((1.-t.elapsed().as_secs_f32()/1.6).max(0.))),StrokeKind::Outside);ctx.request_repaint();}
 
                                 if bubble_response.clicked() {
                                     if quoted.is_some(){jump=quoted;}else if let Some(g)=&m.gift{self.account.gifts=Some(gifts::Gallery::one(*g.clone()));}else if hovered_file{download=Some((m.id,m.filename.clone().unwrap_or_default()));}else if hovered_photo{photo=Some(hovered_mid);
@@ -851,7 +855,11 @@ if day.is_empty()&&!self.account.browser.busy() {
                         ui.painter().circle_filled(
                             r.center(),
                             18.,
-                            if draft.valid() { MINT } else { white(25) },
+                            if draft.valid() {
+                                self.prefs.accent()
+                            } else {
+                                white(25)
+                            },
                         );
                         let c = r.center();
                         let s = Stroke::new(2.0_f32, if draft.valid() { DEEP } else { DIM });

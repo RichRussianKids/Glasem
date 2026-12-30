@@ -206,6 +206,20 @@ pub fn glyph(p: &Painter, c: Pos2, kind: &str, col: Color32) {
                 StrokeKind::Inside,
             );
         }
+        "read" => {
+            line(-7., 0., -2., 5.);
+            line(-2., 5., 7., -5.);
+        }
+        "clear" => {
+            line(-7., -4., 7., -4.);
+            line(-2., -7., 2., -7.);
+            path(&[(-5., -4.), (-4., 7.), (4., 7.), (5., -4.)]);
+        }
+        "leave" => {
+            path(&[(0., -7.), (-7., -7.), (-7., 7.), (0., 7.)]);
+            line(-2., 0., 8., 0.);
+            path(&[(4., -4.), (8., 0.), (4., 4.)]);
+        }
         "search" => {
             p.circle_stroke(c - vec2(1.5, 1.5), 6., stroke);
             line(3., 3., 8., 8.);

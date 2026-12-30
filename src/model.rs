@@ -42,6 +42,8 @@ impl LayoutMode {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub accent_rgb: [u8; 3],
+    pub accent_alpha: u8,
     pub menu_color: [u8; 3],
     pub menu_alpha: u8,
     pub menu_blur: u8,
@@ -91,6 +93,8 @@ impl Default for Settings {
             menu_color: [21, 24, 32],
             menu_alpha: 204,
             menu_blur: 10,
+            accent_rgb: [115, 190, 255],
+            accent_alpha: 90,
             edit_label: "изм.  ".into(),
             incoming_calls: false,
             zoom: 90,
@@ -144,6 +148,7 @@ pub struct Chat {
     pub own_dialog: bool,
     pub bot: bool,
     pub folders: Vec<usize>,
+    pub pinned: bool,
     pub archived: bool,
     pub id: i64,
     pub name: String,
@@ -227,6 +232,15 @@ impl Draft {
     }
 }
 impl Settings {
+    pub fn accent(&self) -> eframe::egui::Color32 {
+        let [r, g, b] = self.accent_rgb;
+        eframe::egui::Color32::from_rgba_unmultiplied(
+            r,
+            g,
+            b,
+            (self.accent_alpha.min(100) as u16 * 255 / 100) as u8,
+        )
+    }
     pub fn show_reactions(&self, chat: &Chat) -> bool {
         if chat.channel {
             self.channel_reactions
