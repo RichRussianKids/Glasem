@@ -126,8 +126,14 @@ pub async fn vote(client: Client, peer: PeerRef, mid: i32, options: Vec<Vec<u8>>
         .first()
         .and_then(Option::as_ref)
         .and_then(parse)
-        .context("Опрос недоступен")?;
-    ensure!(poll.valid(&options), "Опрос изменился. Обновите переписку.");
+        .context(crate::lang::t("Poll unavailable", "Опрос недоступен"))?;
+    ensure!(
+        poll.valid(&options),
+        crate::lang::t(
+            "Poll changed. Refresh the chat.",
+            "Опрос изменился. Обновите переписку."
+        )
+    );
     client
         .invoke(&tl::functions::messages::SendVote {
             peer: peer.into(),
@@ -255,19 +261,19 @@ pub fn render(
             ui.spacing_mut().item_spacing.y = 5.;
             ui.add(Label::new(RichText::new(&poll.question).font(font(16., true))).wrap());
             let mut tags = vec![if poll.quiz {
-                "Викторина"
+                crate::lang::t("Quiz", "Викторина")
             } else {
-                "Опрос"
+                crate::lang::t("Poll", "Опрос")
             }];
             tags.push(if poll.public {
-                "Голоса видны"
+                crate::lang::t("Public votes", "Голоса видны")
             } else {
-                "Анонимно"
+                crate::lang::t("Anonymous", "Анонимно")
             });
             if ended {
-                tags.push("Завершён");
+                tags.push(crate::lang::t("Ended", "Завершён"));
             } else if poll.multiple {
-                tags.push("Несколько вариантов");
+                tags.push(crate::lang::t("Multiple answers", "Несколько вариантов"));
             }
             ui.label(RichText::new(tags.join(" · ")).size(12.).color(DIM));
             for answer in &poll.answers {
@@ -284,7 +290,10 @@ pub fn render(
                 }
             }
             if poll.hidden && !ended {
-                ui.weak("Результаты появятся после завершения");
+                ui.weak(crate::lang::t(
+                    "Results available when finished",
+                    "Результаты появятся после завершения",
+                ));
             }
             if poll.show_results()
                 && let Some(s) = &poll.solution
@@ -294,16 +303,19 @@ pub fn render(
             }
             if let Some(total) = poll.total {
                 ui.label(
-                    RichText::new(format!("Участников · {total}"))
-                        .size(13.)
-                        .color(DIM),
+                    RichText::new(crate::localized!(
+                        "Members · {total}",
+                        "Участников · {total}"
+                    ))
+                    .size(13.)
+                    .color(DIM),
                 );
             }
             if !ended && (!voted || poll.can_retract()) {
                 let caption = if voted {
-                    "Отозвать голос"
+                    crate::lang::t("Retract vote", "Отозвать голос")
                 } else {
-                    "Проголосовать"
+                    crate::lang::t("Vote", "Проголосовать")
                 };
                 let button = Button::new(RichText::new(caption).color(MINT))
                     .corner_radius(12)

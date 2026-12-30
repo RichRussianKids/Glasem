@@ -34,13 +34,19 @@ impl Drop for Group {
 impl Group {
     pub async fn join(client: Client, call: e::InputGroupCall) -> Result<Self> {
         let source = getrandom::u32()
-            .map_err(|_| anyhow::anyhow!("Ошибка генерации номера потока"))?
+            .map_err(|_| {
+                anyhow::anyhow!(crate::lang::t(
+                    "Could not generate stream ID",
+                    "Ошибка генерации номера потока"
+                ))
+            })?
             .max(1);
-        let session = std::sync::Arc::new(
-            Session::group("0.0.0.0", None, source)
-                .await
-                .context("Не удалось создать аудиопоток")?,
-        );
+        let session = std::sync::Arc::new(Session::group("0.0.0.0", None, source).await.context(
+            crate::lang::t(
+                "Could not open audio stream",
+                "Не удалось создать аудиопоток",
+            ),
+        )?);
         let mut group = Self {
             client,
             session,
@@ -89,12 +95,20 @@ impl Group {
                     None
                 }
             })
-            .context("Встреча не вернула параметры звука")?;
+            .context(crate::lang::t(
+                "Missing meeting audio settings",
+                "Встреча не вернула параметры звука",
+            ))?;
         group
             .session
             .connect_telegram(&response)
             .await
-            .map_err(|_| anyhow::anyhow!("Не удалось подключиться к голосовому чату"))?;
+            .map_err(|_| {
+                anyhow::anyhow!(crate::lang::t(
+                    "Could not join voice chat",
+                    "Не удалось подключиться к голосовому чату"
+                ))
+            })?;
         group.sync().await?;
         group.audio = Some(audio::Audio::open(true)?);
         Ok(group)
@@ -109,7 +123,7 @@ impl Group {
             .await?;
         ensure!(
             matches!(data.call, e::GroupCall::Call(_)),
-            "Встреча завершена"
+            crate::lang::t("Meeting ended", "Встреча завершена")
         );
         let mut sources = vec![];
         for e::GroupCallParticipant::Participant(p) in data.participants {
@@ -158,7 +172,10 @@ impl Group {
         if self.check <= Instant::now() {
             self.sync().await?;
         }
-        let audio = self.audio.as_mut().context("Нет звука")?;
+        let audio = self
+            .audio
+            .as_mut()
+            .context(crate::lang::t("No sound", "Нет звука"))?;
         if !self.muted
             && let Some(samples) = audio.take_frame()?
         {
@@ -183,7 +200,10 @@ impl Group {
                 }
                 Ok(_) => continue,
                 Err(tgcalls_core::Error::Timeout) => break,
-                Err(_) => bail!("Голосовой чат прерван"),
+                Err(_) => bail!(crate::lang::t(
+                    "Voice chat interrupted",
+                    "Голосовой чат прерван"
+                )),
             }
         }
         if Instant::now() >= self.next {

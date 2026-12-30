@@ -21,7 +21,10 @@ fn parse_app(id: &str, hash: &str) -> Result<(i32, String)> {
     let hash = hash.trim();
     ensure!(
         id > 0 && hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
-        "Эта сборка Glasem не настроена для входа в Telegram. Обратитесь к разработчику."
+        crate::lang::t(
+            "This build is missing Telegram credentials. Contact the developer.",
+            "Эта сборка Glasem не настроена для входа в Telegram. Обратитесь к разработчику."
+        )
     );
     Ok((id, hash.to_owned()))
 }
@@ -109,7 +112,8 @@ pub enum Event {
     Code,
     Password,
     Ready(i64),
-    Live(i64, Bubble),
+    MuteUpdate(i64, bool),
+    Live(i64, Bubble, Option<bool>),
     Removed(Option<i64>, Vec<i32>),
     StreamFailed,
     Dialogs(Vec<Chat>, Vec<(usize, String)>, bool, bool),
@@ -263,35 +267,35 @@ worker.jobs.spawn(async move{let result=tokio::time::timeout(Duration::from_secs
                 let m = rows
                     .first()
                     .and_then(Option::as_ref)
-                    .context("Сообщение недоступно")?;
+                    .context(crate::lang::t("Message unavailable","Сообщение недоступно"))?;
                 ensure!(
                     matches!(&m.raw,tl::enums::Message::Message(v) if !v.noforwards && v.ttl_period.is_none()),
-                    "Сохранение недоступно"
+                    crate::lang::t("Saving unavailable","Сохранение недоступно")
                 );
-                let media = m.media().context("Нет вложения")?;
+                let media = m.media().context(crate::lang::t("No attachment","Нет вложения"))?;
                 ensure!(
                     media.size().is_some_and(|s| s <= 4usize << 30),
-                    "Размер файла неизвестен или превышает 4 ГБ"
+                    crate::lang::t("File size unknown or over 4 GB","Размер файла неизвестен или превышает 4 ГБ")
                 );
-                ensure!(!path.exists(), "Выберите новое имя файла");
+                ensure!(!path.exists(), crate::lang::t("Choose a new file name","Выберите новое имя файла"));
                 let mut stream = client.iter_download(&media);
                 let temp =
-                    tempfile::NamedTempFile::new_in(path.parent().context("Выберите папку")?)?;
+                    tempfile::NamedTempFile::new_in(path.parent().context(crate::lang::t("Select folder","Выберите папку"))?)?;
                 let mut file = tokio::fs::File::from_std(temp.reopen()?);
                 use tokio::io::AsyncWriteExt;
                 let mut n = 0usize;
                 while let Some(bytes) = stream.next().await? {
                     n += bytes.len();
-                    ensure!(n <= 4usize << 30, "Файл слишком большой");
+                    ensure!(n <= 4usize << 30, crate::lang::t("File too large","Файл слишком большой"));
                     file.write_all(&bytes).await?;
                 }
                 file.flush().await?;
                 drop(file);
-                ensure!(media.size() == Some(n), "Загрузка прервалась");
+                ensure!(media.size() == Some(n), crate::lang::t("Download interrupted","Загрузка прервалась"));
                 temp.persist_noclobber(path)?;
                 Ok::<_,anyhow::Error>(Event::Downloaded)
             }).await;
-let _=events.send(match result{Ok(Ok(v))=>v,Ok(Err(e))=>Event::DownloadFailed(e.to_string()),Err(_)=>Event::DownloadFailed("Истекло время загрузки".into())});ctx.request_repaint();});
+let _=events.send(match result{Ok(Ok(v))=>v,Ok(Err(e))=>Event::DownloadFailed(e.to_string()),Err(_)=>Event::DownloadFailed(crate::lang::t("Download timed out","Истекло время загрузки").into())});ctx.request_repaint();});
 continue;
 }
 if let Request::Profile(id) = request {
@@ -353,7 +357,7 @@ if let Request::Profile(id) = request {
                     Ok(Ok(e)) => e,
                     Ok(Err(e)) => Event::Error(format!("{e:#}")),
                     Err(_) => Event::Error(
-                        "Время запроса истекло. Проверьте соединение и историю перед повтором."
+                        crate::lang::t("Request timed out. Check your connection and chat before retrying.","Время запроса истекло. Проверьте соединение и историю перед повтором.")
                             .into(),
                     ),
                 };
@@ -373,6 +377,7 @@ if let Request::Profile(id) = request {
 
 #[derive(Default)]
 struct Worker {
+    default_mute: [Option<i32>; 3],
     voice: Option<tokio::task::JoinHandle<()>>,
     gallery_task: Option<tokio::task::JoinHandle<()>>,
     cursor: Option<grammers_client::client::DialogIter>,
@@ -456,9 +461,14 @@ impl Worker {
             }
             Ok(Token::Success(_)) => self.persist().await,
             Err(e) if e.is("API_ID_PUBLISHED_FLOOD") || e.is("API_ID_INVALID") => {
-                bail!("Telegram отклонил регистрацию приложения Glasem. Сообщите разработчику.")
+                bail!(crate::lang::t(
+                    "Telegram rejected the Glasem app registration. Contact the developer.",
+                    "Telegram отклонил регистрацию приложения Glasem. Сообщите разработчику."
+                ))
             }
-            Ok(Token::MigrateTo(_)) => bail!("Повторите вход по QR"),
+            Ok(Token::MigrateTo(_)) => {
+                bail!(crate::lang::t("Retry QR login", "Повторите вход по QR"))
+            }
             Err(e) if e.is("SESSION_PASSWORD_NEEDED") => {
                 let info = client
                     .invoke(&tl::functions::account::GetPassword {})
@@ -525,6 +535,7 @@ impl Worker {
         self.listener = Some(tokio::spawn(async move {
             if let Ok(mut stream) = client.stream_updates(rx, Default::default()).await {
                 while let Ok(update) = stream.next().await {
+                    let fresh = matches!(&update, Update::NewMessage(_));
                     let event = match update {
                         Update::Raw(r) => match r.raw {
                             tl::enums::Update::PhoneCall(c) => {
@@ -537,6 +548,20 @@ impl Worker {
                                     .send(crate::calls::Command::Signal(s.phone_call_id, s.data));
                                 continue;
                             }
+                            tl::enums::Update::NotifySettings(update) => {
+                                let tl::enums::NotifyPeer::Peer(target) = update.peer else {
+                                    continue;
+                                };
+                                let id = match target.peer {
+                                    tl::enums::Peer::User(v) => v.user_id,
+                                    tl::enums::Peer::Chat(v) => -v.chat_id,
+                                    tl::enums::Peer::Channel(v) => -1000000000000 - v.channel_id,
+                                };
+                                let tl::enums::PeerNotifySettings::Settings(n) =
+                                    update.notify_settings;
+                                let Some(until) = n.mute_until else { continue };
+                                Event::MuteUpdate(id, i64::from(until) > Local::now().timestamp())
+                            }
                             tl::enums::Update::UserStatus(s) => {
                                 Event::Presence(s.user_id, crate::profile::presence(&s.status))
                             }
@@ -546,7 +571,7 @@ impl Worker {
                             let Some(id) = m.peer_id().bot_api_dialog_id() else {
                                 continue;
                             };
-                            Event::Live(id, bubble(&m))
+                            Event::Live(id, bubble(&m), fresh.then(|| m.silent()))
                         }
                         Update::MessageDeleted(d) => {
                             Event::Removed(d.channel_id(), d.into_messages())
@@ -568,14 +593,20 @@ impl Worker {
         if let Some(peer) = me.to_ref().await.map_err(anyhow::Error::from_boxed)? {
             self.session
                 .cache_peer(grammers_session::types::PeerInfo::User {
-                    id: me.id().bare_id().context("Нет ID пользователя")?,
+                    id: me
+                        .id()
+                        .bare_id()
+                        .context(crate::lang::t("No user ID", "Нет ID пользователя"))?,
                     auth: Some(peer.auth),
                     is_self: Some(true),
                     bot: Some(false),
                 })
                 .await?;
         }
-        Ok(Event::Ready(me.id().bare_id().context("Нет ID аккаунта")?))
+        Ok(Event::Ready(me.id().bare_id().context(crate::lang::t(
+            "No account ID",
+            "Нет ID аккаунта",
+        ))?))
     }
     fn connect(&mut self, id: i32, session: MemorySession) -> Client {
         *self = Self::default();
@@ -599,20 +630,26 @@ impl Worker {
         client
     }
     fn peer(&self, id: i64) -> Result<PeerRef> {
-        self.peers
-            .get(&id)
-            .copied()
-            .context("Обновите список чатов")
+        self.peers.get(&id).copied().context(crate::lang::t(
+            "Refresh your chats",
+            "Обновите список чатов",
+        ))
     }
     fn client(&self) -> Result<Client> {
-        self.client.clone().context("Сначала войдите в Telegram")
+        self.client.clone().context(crate::lang::t(
+            "Sign in to Telegram first",
+            "Сначала войдите в Telegram",
+        ))
     }
     async fn persist(&mut self) -> Result<Event> {
         self.login = None;
         self.password = None;
         if let Err(e) = storage::save(self.api_id, &self.session) {
             let _ = self.client()?.sign_out().await;
-            bail!("Не удалось сохранить сеанс Windows. Начните вход заново. {e}");
+            bail!(crate::localized!(
+                "Could not save Windows session. Sign in again. {e}",
+                "Не удалось сохранить сеанс Windows. Начните вход заново. {e}"
+            ));
         }
         self.ready().await
     }
@@ -625,16 +662,19 @@ impl Worker {
                     .client()?
                     .resolve_username(&name)
                     .await?
-                    .context("Такого пользователя или канала нет")?;
+                    .context(crate::lang::t(
+                        "No such user or channel",
+                        "Такого пользователя или канала нет",
+                    ))?;
                 let id = p
                     .id()
                     .bot_api_dialog_id()
-                    .context("Нет идентификатора чата")?;
+                    .context(crate::lang::t("Missing chat ID", "Нет идентификатора чата"))?;
                 let peer = p
                     .to_ref()
                     .await
                     .map_err(anyhow::Error::from_boxed)?
-                    .context("Чат недоступен")?;
+                    .context(crate::lang::t("Chat unavailable", "Чат недоступен"))?;
                 self.peers.insert(id, peer);
                 if let Some(tx) = &self.avatar_tx {
                     let _ = tx.send((id, p.clone()));
@@ -679,7 +719,7 @@ impl Worker {
                                     a.device_model,
                                     a.country,
                                     if a.current {
-                                        "Это устройство".into()
+                                        crate::lang::t("This device", "Это устройство").into()
                                     } else {
                                         when.to_string()
                                     }
@@ -712,16 +752,23 @@ impl Worker {
                                 tone: None,
                             })
                             .await?;
-                        let tl::enums::TextWithEntities::Entities(value) =
-                            res.result.into_iter().next().context("Нет перевода")?;
+                        let tl::enums::TextWithEntities::Entities(value) = res
+                            .result
+                            .into_iter()
+                            .next()
+                            .context(crate::lang::t("No translation", "Нет перевода"))?;
                         return Ok(Event::Translation(value.text));
                     }
                     Action::Reaction(Some(emoji)) => {
                         let messages = client.get_messages_by_id(peer, &[mid]).await?;
-                        let m = messages
-                            .first()
-                            .and_then(Option::as_ref)
-                            .context("Сообщение недоступно")?;
+                        let m =
+                            messages
+                                .first()
+                                .and_then(Option::as_ref)
+                                .context(crate::lang::t(
+                                    "Message unavailable",
+                                    "Сообщение недоступно",
+                                ))?;
                         let counts = match &m.raw {
                             tl::enums::Message::Message(raw) => raw
                                 .reactions
@@ -758,7 +805,10 @@ impl Worker {
                             .to_ref()
                             .await
                             .map_err(anyhow::Error::from_boxed)?
-                            .context("Нет доступа к Избранному")?;
+                            .context(crate::lang::t(
+                                "Saved Messages unavailable",
+                                "Нет доступа к Избранному",
+                            ))?;
                         client.forward_messages(me, &[mid], peer).await?;
                         return Ok(Event::Updated(id, mid, action, None));
                     }
@@ -803,9 +853,15 @@ impl Worker {
                 Ok(Event::Login)
             }
             Request::PollQr => {
-                let expires = self.qr.context("Запросите новый QR-код")?;
+                let expires = self.qr.context(crate::lang::t(
+                    "Request a new QR code",
+                    "Запросите новый QR-код",
+                ))?;
                 let mut refresh = Local::now().timestamp() >= i64::from(expires);
-                let rx = self.updates.as_mut().context("Соединение прервано")?;
+                let rx = self
+                    .updates
+                    .as_mut()
+                    .context(crate::lang::t("Disconnected", "Соединение прервано"))?;
                 loop {
                     use tokio::sync::mpsc::error::TryRecvError;
                     match rx.try_recv() {
@@ -837,7 +893,10 @@ impl Worker {
                     phone.starts_with('+')
                         && (8..=16).contains(&phone.len())
                         && phone[1..].bytes().all(|b| b.is_ascii_digit()),
-                    "Введите номер с кодом страны, например +79991234567"
+                    crate::lang::t(
+                        "Enter the number with country code, e.g. +12025550123",
+                        "Введите номер с кодом страны, например +79991234567"
+                    )
                 );
                 let client = self.connect(id, MemorySession::default());
                 self.login = Some(client.request_login_code(&phone, &hash).await?);
@@ -846,7 +905,13 @@ impl Worker {
             Request::Code(code) => {
                 match self
                     .client()?
-                    .sign_in(self.login.as_ref().context("Запросите код ещё раз")?, &code)
+                    .sign_in(
+                        self.login.as_ref().context(crate::lang::t(
+                            "Request another code",
+                            "Запросите код ещё раз",
+                        ))?,
+                        &code,
+                    )
                     .await
                 {
                     Ok(_) => self.persist().await,
@@ -854,17 +919,23 @@ impl Worker {
                         self.password = Some(p);
                         Ok(Event::Password)
                     }
-                    Err(SignInError::InvalidCode) => bail!("Неверный или устаревший код"),
+                    Err(SignInError::InvalidCode) => bail!(crate::lang::t(
+                        "Invalid or expired code",
+                        "Неверный или устаревший код"
+                    )),
                     Err(e) => Err(e.into()),
                 }
             }
             Request::Password(pass) => {
-                let p = self.password.take().context("Повторите вход по QR-коду")?;
+                let p = self.password.take().context(crate::lang::t(
+                    "Retry QR login",
+                    "Повторите вход по QR-коду",
+                ))?;
                 match self.client()?.check_password(p, pass.as_bytes()).await {
                     Ok(_) => self.persist().await,
                     Err(SignInError::InvalidPassword(p)) => {
                         self.password = Some(p);
-                        bail!("Неверный пароль")
+                        bail!(crate::lang::t("Incorrect password", "Неверный пароль"))
                     }
                     Err(e) => Err(e.into()),
                 }
@@ -884,10 +955,35 @@ impl Worker {
                     {
                         self.filters = list.filters;
                     }
+                    let client = self.client()?;
+                    use tl::enums::InputNotifyPeer as P;
+                    let get = |peer| {
+                        let c = client.clone();
+                        async move {
+                            let tl::enums::PeerNotifySettings::Settings(s) = c
+                                .invoke(&tl::functions::account::GetNotifySettings { peer })
+                                .await
+                                .ok()?;
+                            Some(s.mute_until.unwrap_or_default())
+                        }
+                    };
+                    let (people, groups, channels) = tokio::join!(
+                        get(P::InputNotifyUsers),
+                        get(P::InputNotifyChats),
+                        get(P::InputNotifyBroadcasts)
+                    );
+                    for (old, new) in self.default_mute.iter_mut().zip([people, groups, channels]) {
+                        if new.is_some() {
+                            *old = new;
+                        }
+                    }
                     self.filter_time = Some(std::time::Instant::now());
                 }
                 let mut dialogs = if next {
-                    self.cursor.take().context("Обновите список чатов")?
+                    self.cursor.take().context(crate::lang::t(
+                        "Refresh your chats",
+                        "Обновите список чатов",
+                    ))?
                 } else {
                     self.client()?.iter_dialogs()
                 };
@@ -918,6 +1014,11 @@ impl Worker {
                             (
                                 x.folder_id == Some(1),
                                 s.mute_until
+                                    .or(self.default_mute[match d.peer() {
+                                        Peer::User(_) => 0,
+                                        Peer::Group(_) | Peer::Community(_) => 1,
+                                        Peer::Channel(_) => 2,
+                                    }])
                                     .is_some_and(|t| i64::from(t) > Local::now().timestamp()),
                             )
                         }
@@ -930,9 +1031,14 @@ impl Worker {
                         _ => 0,
                     };
                     let name = match d.peer() {
-                        Peer::User(u) if u.is_self() => "Избранное".to_owned(),
+                        Peer::User(u) if u.is_self() => {
+                            crate::lang::t("Saved Messages", "Избранное").to_owned()
+                        }
                         Peer::User(u) if !u.full_name().is_empty() => u.full_name(),
-                        p => p.name().unwrap_or("Без имени").to_owned(),
+                        p => p
+                            .name()
+                            .unwrap_or(crate::lang::t("Unnamed", "Без имени"))
+                            .to_owned(),
                     };
                     let last = d.last_message.as_ref().map(bubble).unwrap_or_default();
                     chats.push(Chat {
@@ -1000,7 +1106,10 @@ impl Worker {
                 Ok(Event::History(id, before, rows, receipt))
             }
             Request::Send(id, draft, silent, no_preview) => {
-                ensure!(draft.valid(), "Проверьте длину сообщения");
+                ensure!(
+                    draft.valid(),
+                    crate::lang::t("Check the message length", "Проверьте длину сообщения")
+                );
                 let client = self.client()?;
                 let peer = self.peer(id)?;
                 let mut msg = InputMessage::new()
@@ -1030,24 +1139,33 @@ impl Worker {
                 let m = rows
                     .first()
                     .and_then(Option::as_ref)
-                    .context("Запись недоступна")?;
+                    .context(crate::lang::t("Recording unavailable", "Запись недоступна"))?;
                 ensure!(
                     matches!(&m.raw,tl::enums::Message::Message(v) if !v.noforwards && v.ttl_period.is_none()),
-                    "Запись защищена"
+                    crate::lang::t("Protected recording", "Запись защищена")
                 );
-                let media = m.media().context("Нет аудио")?;
+                let media = m.media().context(crate::lang::t("No audio", "Нет аудио"))?;
                 const MAX: usize = 32 * 1024 * 1024;
                 ensure!(
                     media.size().is_some_and(|s| s <= MAX),
-                    "Плеер поддерживает записи до 32 МБ"
+                    crate::lang::t(
+                        "Playback supports recordings up to 32 MB",
+                        "Плеер поддерживает записи до 32 МБ"
+                    )
                 );
                 let mut stream = client.iter_download(&media);
                 let mut data = Vec::new();
                 while let Some(bytes) = stream.next().await? {
-                    ensure!(data.len() + bytes.len() <= MAX, "Запись слишком большая");
+                    ensure!(
+                        data.len() + bytes.len() <= MAX,
+                        crate::lang::t("Recording too large", "Запись слишком большая")
+                    );
                     data.extend_from_slice(&bytes);
                 }
-                ensure!(media.size() == Some(data.len()), "Неполная запись");
+                ensure!(
+                    media.size() == Some(data.len()),
+                    crate::lang::t("Incomplete recording", "Неполная запись")
+                );
                 let track =
                     tokio::task::spawn_blocking(move || crate::gallery::track(data)).await??;
                 Ok(Event::Audio(id, mid, track, title))
@@ -1069,7 +1187,10 @@ impl Worker {
                 if copying {
                     ensure!(
                         matches!(msgs.first().and_then(Option::as_ref).map(|m|&m.raw),Some(tl::enums::Message::Message(v)) if !v.noforwards && v.ttl_period.is_none()),
-                        "Копирование защищённого фото недоступно"
+                        crate::lang::t(
+                            "This protected photo cannot be copied",
+                            "Копирование защищённого фото недоступно"
+                        )
                     );
                 }
                 let photo = msgs
@@ -1077,13 +1198,13 @@ impl Worker {
                     .and_then(Option::as_ref)
                     .and_then(Message::media)
                     .filter(is_image)
-                    .context("Фото недоступно")?;
+                    .context(crate::lang::t("Photo unavailable", "Фото недоступно"))?;
                 let mut stream = client.iter_download(&photo);
                 let mut bytes = Vec::new();
                 while let Some(chunk) = stream.next().await? {
                     ensure!(
                         bytes.len() + chunk.len() <= 12 * 1024 * 1024,
-                        "Фото больше 12 МБ"
+                        crate::lang::t("Photo exceeds 12 MB", "Фото больше 12 МБ")
                     );
                     bytes.extend(chunk);
                 }
@@ -1128,7 +1249,7 @@ async fn preview(client: Client, peer: PeerRef, mid: i32) -> Result<egui::ColorI
     let m = rows
         .first()
         .and_then(Option::as_ref)
-        .context("Нет сообщения")?;
+        .context(crate::lang::t("Message missing", "Нет сообщения"))?;
     ensure!(
         matches!(&m.raw,tl::enums::Message::Message(raw) if raw.ttl_period.is_none()),
         "TTL"
@@ -1136,7 +1257,7 @@ async fn preview(client: Client, peer: PeerRef, mid: i32) -> Result<egui::ColorI
     let sizes = match m.media().filter(is_image) {
         Some(Media::Photo(p)) if !p.is_spoiler() && p.ttl_seconds().is_none() => p.thumbs(),
         Some(Media::Document(d)) if !d.is_spoiler() && d.raw.ttl_seconds.is_none() => d.thumbs(),
-        _ => bail!("Скрытое фото"),
+        _ => bail!(crate::lang::t("Hidden photo", "Скрытое фото")),
     };
     thumbnail(client, sizes).await
 }
@@ -1148,11 +1269,14 @@ async fn thumbnail(
         .iter()
         .filter(|s| (1..=384 * 1024).contains(&s.size()))
         .min_by_key(|s| s.size().abs_diff(64000))
-        .context("Нет миниатюры")?;
+        .context(crate::lang::t("No thumbnail", "Нет миниатюры"))?;
     let mut download = client.iter_download(thumb);
     let mut data = Vec::new();
     while let Some(chunk) = download.next().await? {
-        ensure!(data.len() + chunk.len() <= 384 * 1024, "Размер");
+        ensure!(
+            data.len() + chunk.len() <= 384 * 1024,
+            crate::lang::t("Size", "Размер")
+        );
         data.extend(chunk);
         if data.len() >= thumb.size() {
             break;
@@ -1175,13 +1299,16 @@ async fn thumbnail(
     .await?
 }
 async fn avatar_image(client: &Client, peer: Peer) -> Result<egui::ColorImage> {
-    let photo = peer.photo(false).await?.context("Нет аватара")?;
+    let photo = peer
+        .photo(false)
+        .await?
+        .context(crate::lang::t("No avatar", "Нет аватара"))?;
     let mut download = client.iter_download(&photo);
     let mut bytes = Vec::new();
     while let Some(chunk) = download.next().await? {
         ensure!(
             bytes.len() + chunk.len() <= 1024 * 1024,
-            "Аватар слишком большой"
+            crate::lang::t("Avatar too large", "Аватар слишком большой")
         );
         bytes.extend(chunk);
     }
@@ -1268,18 +1395,18 @@ fn reaction_counts() {
 fn call_text(c: &tl::types::MessageActionPhoneCall, own: bool) -> String {
     use tl::enums::PhoneCallDiscardReason as End;
     let status = match (&c.reason, own) {
-        (Some(End::Missed), true) => "Без ответа",
-        (Some(End::Missed), false) => "Пропущенный",
-        (Some(End::Busy), true) => "Занято",
-        (Some(End::Busy), false) => "Отклонён",
-        (Some(End::Disconnect), _) => "Соединение прервано",
-        (_, true) => "Исходящий",
-        (_, false) => "Входящий",
+        (Some(End::Missed), true) => crate::lang::t("No answer", "Без ответа"),
+        (Some(End::Missed), false) => crate::lang::t("Missed", "Пропущенный"),
+        (Some(End::Busy), true) => crate::lang::t("Busy", "Занято"),
+        (Some(End::Busy), false) => crate::lang::t("Declined", "Отклонён"),
+        (Some(End::Disconnect), _) => crate::lang::t("Disconnected", "Соединение прервано"),
+        (_, true) => crate::lang::t("Outgoing", "Исходящий"),
+        (_, false) => crate::lang::t("Incoming", "Входящий"),
     };
     let kind = if c.video {
-        "Видеозвонок"
+        crate::lang::t("Video call", "Видеозвонок")
     } else {
-        "Звонок"
+        crate::lang::t("Call", "Звонок")
     };
     let duration = c
         .duration
@@ -1319,12 +1446,12 @@ pub(crate) fn bubble(m: &Message) -> Bubble {
         m.text().to_owned()
     } else {
         match m.media() {
-            Some(Media::Photo(_)) => "Фотография",
-            Some(Media::Sticker(_)) => "Стикер",
-            Some(Media::Document(_)) => "Файл",
-            Some(Media::Poll(_)) => "Опрос",
-            Some(_) => "Вложение",
-            None => "Служебное сообщение",
+            Some(Media::Photo(_)) => crate::lang::t("Photo", "Фотография"),
+            Some(Media::Sticker(_)) => crate::lang::t("Sticker", "Стикер"),
+            Some(Media::Document(_)) => crate::lang::t("File", "Файл"),
+            Some(Media::Poll(_)) => crate::lang::t("Poll", "Опрос"),
+            Some(_) => crate::lang::t("Attachment", "Вложение"),
+            None => crate::lang::t("Service message", "Служебное сообщение"),
         }
         .into()
     };
@@ -1342,7 +1469,11 @@ pub(crate) fn bubble(m: &Message) -> Bubble {
             _ => None,
         },
         filename: if let Some(Media::Document(d)) = m.media() {
-            Some(d.name().unwrap_or("Вложение").to_owned())
+            Some(
+                d.name()
+                    .unwrap_or(crate::lang::t("Attachment", "Вложение"))
+                    .to_owned(),
+            )
         } else {
             None
         },

@@ -18,11 +18,18 @@ use Action::*;
 impl Action {
     fn confirmation(self) -> Option<&'static str> {
         match self {
-            Clear => Some("Очистить историю для себя?"),
-            Own => Some(
+            Clear => Some(crate::lang::t(
+                "Clear history for yourself?",
+                "Очистить историю для себя?",
+            )),
+            Own => Some(crate::lang::t(
+                "Delete your own messages for everyone? This cannot be undone. If something fails, some messages may already have been deleted.",
                 "Удалить свои сообщения для всех участников? Это необратимо. При ошибке часть сообщений уже может быть удалена.",
-            ),
-            Leave => Some("Покинуть чат? Для возвращения может понадобиться приглашение."),
+            )),
+            Leave => Some(crate::lang::t(
+                "Leave this chat? You may need an invitation to return.",
+                "Покинуть чат? Для возвращения может понадобиться приглашение.",
+            )),
             _ => None,
         }
     }
@@ -35,16 +42,21 @@ pub fn menu(ui: &mut Ui, c: &Chat, folders: &[(usize, String)]) -> Option<Action
             ui.close();
         }
     };
-    item(ui, "device", "Открыть в новом окне", Window);
-    item(ui, "user", "Профиль", Profile);
+    item(
+        ui,
+        "device",
+        crate::lang::t("Open in new window", "Открыть в новом окне"),
+        Window,
+    );
+    item(ui, "user", crate::lang::t("Profile", "Профиль"), Profile);
     ui.separator();
     item(
         ui,
         "archive",
         if c.archived {
-            "Вернуть из архива"
+            crate::lang::t("Unarchive", "Вернуть из архива")
         } else {
-            "В архив"
+            crate::lang::t("Archive", "В архив")
         },
         Archive(!c.archived),
     );
@@ -52,9 +64,9 @@ pub fn menu(ui: &mut Ui, c: &Chat, folders: &[(usize, String)]) -> Option<Action
         ui,
         "pin",
         if c.pinned {
-            "Открепить"
+            crate::lang::t("Unpin", "Открепить")
         } else {
-            "Закрепить"
+            crate::lang::t("Pin", "Закрепить")
         },
         Pin(!c.pinned),
     );
@@ -63,9 +75,9 @@ pub fn menu(ui: &mut Ui, c: &Chat, folders: &[(usize, String)]) -> Option<Action
             ui,
             if c.muted { "bell" } else { "muted" },
             if c.muted {
-                "Включить звук"
+                crate::lang::t("Unmute", "Включить звук")
             } else {
-                "Выключить звук"
+                crate::lang::t("Mute", "Выключить звук")
             },
             Mute(!c.muted),
         );
@@ -74,27 +86,42 @@ pub fn menu(ui: &mut Ui, c: &Chat, folders: &[(usize, String)]) -> Option<Action
         ui,
         "read",
         if c.unread > 0 {
-            "Отметить прочитанным"
+            crate::lang::t("Mark as read", "Отметить прочитанным")
         } else {
-            "Пометить непрочитанным"
+            crate::lang::t("Mark as unread", "Пометить непрочитанным")
         },
         Read(c.unread > 0),
     );
     if folders.iter().any(|(id, _)| !c.folders.contains(id)) {
-        message_menu::sub(ui, "folder", "Добавить в папку", |ui| {
-            for (id, name) in folders {
-                if !c.folders.contains(id) {
-                    item(ui, "folder", name, Folder(*id));
+        message_menu::sub(
+            ui,
+            "folder",
+            crate::lang::t("Add to folder", "Добавить в папку"),
+            |ui| {
+                for (id, name) in folders {
+                    if !c.folders.contains(id) {
+                        item(ui, "folder", name, Folder(*id));
+                    }
                 }
-            }
-        });
+            },
+        );
     }
     ui.separator();
     if !c.channel {
-        item(ui, "clear", "Очистить историю", Clear);
+        item(
+            ui,
+            "clear",
+            crate::lang::t("Clear history", "Очистить историю"),
+            Clear,
+        );
     }
     if c.group {
-        item(ui, "hide", "Удалить свои сообщения", Own);
+        item(
+            ui,
+            "hide",
+            crate::lang::t("Delete my messages", "Удалить свои сообщения"),
+            Own,
+        );
     }
     if c.group || c.channel {
         ui.visuals_mut().override_text_color = Some(Color32::from_rgb(255, 111, 118));
@@ -102,9 +129,9 @@ pub fn menu(ui: &mut Ui, c: &Chat, folders: &[(usize, String)]) -> Option<Action
             ui,
             "leave",
             if c.channel {
-                "Покинуть канал"
+                crate::lang::t("Leave channel", "Покинуть канал")
             } else {
-                "Покинуть группу"
+                crate::lang::t("Leave group", "Покинуть группу")
             },
             Leave,
         );
@@ -114,7 +141,7 @@ pub fn menu(ui: &mut Ui, c: &Chat, folders: &[(usize, String)]) -> Option<Action
 pub async fn apply(c: Client, p: PeerRef, a: Action) -> anyhow::Result<Event> {
     let id =
         p.id.bot_api_dialog_id()
-            .ok_or_else(|| anyhow::anyhow!("Чат недоступен"))?;
+            .ok_or_else(|| anyhow::anyhow!(crate::lang::t("Chat unavailable", "Чат недоступен")))?;
     match a {
         Window => {
             let mut it = c.iter_messages(p).limit(60);
@@ -149,7 +176,7 @@ pub async fn apply(c: Client, p: PeerRef, a: Action) -> anyhow::Result<Event> {
         Folder(key) => {
             let id = i32::try_from(
                 key.checked_sub(100)
-                    .ok_or_else(|| anyhow::anyhow!("Нет папки"))?,
+                    .ok_or_else(|| anyhow::anyhow!(crate::lang::t("No folder", "Нет папки")))?,
             )?;
             let tl::enums::messages::DialogFilters::Filters(list) = c
                 .invoke(&tl::functions::messages::GetDialogFilters {})
@@ -162,7 +189,9 @@ pub async fn apply(c: Client, p: PeerRef, a: Action) -> anyhow::Result<Event> {
                     tl::enums::DialogFilter::Chatlist(x) => x.id == id,
                     _ => false,
                 })
-                .ok_or_else(|| anyhow::anyhow!("Папка удалена"))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!(crate::lang::t("Folder removed", "Папка удалена"))
+                })?;
             let same = |x: &tl::enums::InputPeer| {
                 !matches!(
                     x,
@@ -217,7 +246,7 @@ pub async fn apply(c: Client, p: PeerRef, a: Action) -> anyhow::Result<Event> {
             }
         }
         Leave => c.delete_dialog(p).await?,
-        _ => anyhow::bail!("Недоступно"),
+        _ => anyhow::bail!(crate::lang::t("Unavailable", "Недоступно")),
     }
     Ok(Event::Managed(id, a))
 }
@@ -237,13 +266,16 @@ impl Glasem {
                 ui.label(a.confirmation().unwrap_or_default());
                 ui.add_space(12.);
                 ui.horizontal(|ui| {
-                    if ui.button("Отмена").clicked() {
+                    if ui.button(crate::lang::t("Cancel", "Отмена")).clicked() {
                         dismiss = true;
                     }
                     if ui
                         .add_enabled(
                             self.pending.is_none(),
-                            Button::new(RichText::new("Подтвердить").color(Color32::LIGHT_RED)),
+                            Button::new(
+                                RichText::new(crate::lang::t("Confirm", "Подтвердить"))
+                                    .color(Color32::LIGHT_RED),
+                            ),
                         )
                         .clicked()
                     {
@@ -275,7 +307,11 @@ impl Glasem {
                     }
                 }
                 _ if self.account.stage == Stage::Demo => {
-                    self.error = "Действие доступно после входа".into()
+                    self.error = crate::lang::t(
+                        "Sign in to use this action",
+                        "Действие доступно после входа",
+                    )
+                    .into()
                 }
                 _ if a.confirmation().is_some() => self.account.dialog.confirm = Some((c, a)),
                 Read(v) => self.request(Request::Mark(c.id, v)),
@@ -302,7 +338,12 @@ impl Glasem {
                         )
                         .show(ctx, |ui| {
                             ui.heading(&c.name);
-                            open = ui.button("Открыть в основном окне").clicked();
+                            open = ui
+                                .button(crate::lang::t(
+                                    "Open in main window",
+                                    "Открыть в основном окне",
+                                ))
+                                .clicked();
                             ui.separator();
                             ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
                                 for m in rows {
@@ -318,7 +359,7 @@ impl Glasem {
                                     ui.label(if self.prefs.streamer {
                                         "••••••".into()
                                     } else if m.text.is_empty() {
-                                        "Вложение".into()
+                                        crate::lang::t("Attachment", "Вложение").into()
                                     } else {
                                         self.prefs.display(&m.text)
                                     });

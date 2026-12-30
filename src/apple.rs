@@ -126,16 +126,28 @@ impl Source {
     }
     pub fn settings(&mut self, ui: &mut Ui) {
         if self.sheet.is_some() {
-            ui.label("Эмодзи  ·  Apple Emoji 16");
+            ui.label(crate::lang::t(
+                "Emoji  ·  Apple Emoji 16",
+                "Эмодзи  ·  Apple Emoji 16",
+            ));
         } else if self.task.is_some() {
             ui.spinner();
         } else {
             if self.failed {
-                ui.weak("Не удалось загрузить набор");
+                ui.weak(crate::lang::t(
+                    "Could not load pack",
+                    "Не удалось загрузить набор",
+                ));
             }
             if ui
-                .button("Загрузить Apple Emoji 16")
-                .on_hover_text("Из emoji-datasource-apple через jsDelivr")
+                .button(crate::lang::t(
+                    "Download Apple Emoji 16",
+                    "Загрузить Apple Emoji 16",
+                ))
+                .on_hover_text(crate::lang::t(
+                    "From emoji-datasource-apple via jsDelivr",
+                    "Из emoji-datasource-apple через jsDelivr",
+                ))
                 .clicked()
             {
                 self.failed = true;

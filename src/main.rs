@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod accounts;
 mod air;
 mod apple;
 mod archive;
@@ -8,6 +9,7 @@ mod audio;
 mod backdrop;
 mod browse;
 mod calls;
+mod devices;
 mod dialog;
 mod emoji;
 mod folders;
@@ -15,11 +17,13 @@ mod gallery;
 mod gift_motion;
 mod gifts;
 mod global;
+mod lang;
 mod layout;
 mod links;
 mod message_menu;
 mod model;
 mod network;
+mod notify;
 mod polls;
 mod present;
 mod profile;
@@ -42,9 +46,21 @@ use std::{
 };
 
 fn main() -> eframe::Result {
+    let _lock = if cfg!(feature = "preview") || std::env::args().any(|a| a == "--demo") {
+        None
+    } else {
+        match accounts::lock() {
+            Ok(Some(f)) => Some(f),
+            Ok(None) => return Ok(()),
+            Err(e) => {
+                eprintln!("{e}");
+                return Ok(());
+            }
+        }
+    };
     let opts = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_title("Glasem")
+            .with_title(accounts::title(accounts::slot()))
             .with_inner_size([1080., 740.])
             .with_min_inner_size([800., 600.])
             .with_transparent(true)
@@ -101,6 +117,7 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    tray: notify::Tray,
     dialog: dialog::State,
     global: global::State,
     browser: browse::Browser,
@@ -175,16 +192,21 @@ impl Glasem {
         setup(&cc.egui_ctx);
         let acrylic = false;
         #[cfg(feature = "preview")]
-        let prefs = Settings {
+        let mut prefs = Settings {
             wallpaper: true,
             ..Default::default()
         };
         #[cfg(not(feature = "preview"))]
-        let prefs: Settings = storage::path("preferences.json")
+        let mut prefs: Settings = storage::path("preferences.json")
             .ok()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        lang::set(prefs.russian);
+        if matches!(prefs.edit_label.as_str(), "edited  " | "изм.  ") {
+            prefs.edit_label = lang::t("edited  ", "изм.  ").into();
+        }
+        devices::apply(&prefs.device);
         let mut this = Self {
             glass: Default::default(),
             updater: Default::default(),
@@ -263,7 +285,10 @@ impl Glasem {
         if let Err(e) = storage::path("preferences.json")
             .and_then(|p| Ok(std::fs::write(p, serde_json::to_vec(&self.prefs)?)?))
         {
-            self.error = format!("Настройки не сохранены. {e}");
+            self.error = crate::localized!(
+                "Settings could not be saved. {e}",
+                "Настройки не сохранены. {e}"
+            );
         }
     }
     fn demo(&mut self) {
@@ -297,7 +322,11 @@ impl Glasem {
         if self.link.tx.send(req).is_ok() {
             self.pending = Some(tag)
         } else {
-            self.error = "Сетевой модуль остановлен. Перезапустите Glasem.".into();
+            self.error = crate::lang::t(
+                "Network worker stopped. Restart Glasem.",
+                "Сетевой модуль остановлен. Перезапустите Glasem.",
+            )
+            .into();
         }
     }
     fn refresh(&mut self) {
@@ -356,7 +385,8 @@ impl Glasem {
         while let Ok(event) = self.link.rx.try_recv() {
             if !matches!(
                 event,
-                Event::Live(..)
+                Event::MuteUpdate(..)
+                    | Event::Live(..)
                     | Event::Preview(..)
                     | Event::SavedCounts(..)
                     | Event::Voice(..)
@@ -458,15 +488,31 @@ impl Glasem {
                     self.account.notice = Some((
                         Instant::now(),
                         match action {
-                            network::Action::Vote(ref v) if v.is_empty() => "Голос отозван",
-                            network::Action::Vote(_) => "Голос принят",
-                            network::Action::Save => "Отправлено в Избранное",
-                            network::Action::Forward(_) => "Сообщение переслано",
-                            network::Action::Translate(_) => "Готово",
-                            network::Action::Pin(true) => "Сообщение закреплено",
-                            network::Action::Pin(false) => "Сообщение откреплено",
-                            network::Action::Reaction(Some(_)) => "Реакция отправлена",
-                            network::Action::Reaction(None) => "Реакции убраны",
+                            network::Action::Vote(ref v) if v.is_empty() => {
+                                crate::lang::t("Vote withdrawn", "Голос отозван")
+                            }
+                            network::Action::Vote(_) => {
+                                crate::lang::t("Vote submitted", "Голос принят")
+                            }
+                            network::Action::Save => {
+                                crate::lang::t("Sent to Saved Messages", "Отправлено в Избранное")
+                            }
+                            network::Action::Forward(_) => {
+                                crate::lang::t("Message forwarded", "Сообщение переслано")
+                            }
+                            network::Action::Translate(_) => crate::lang::t("Done", "Готово"),
+                            network::Action::Pin(true) => {
+                                crate::lang::t("Message pinned", "Сообщение закреплено")
+                            }
+                            network::Action::Pin(false) => {
+                                crate::lang::t("Message unpinned", "Сообщение откреплено")
+                            }
+                            network::Action::Reaction(Some(_)) => {
+                                crate::lang::t("Reaction sent", "Реакция отправлена")
+                            }
+                            network::Action::Reaction(None) => {
+                                crate::lang::t("Reactions removed", "Реакции убраны")
+                            }
                         },
                     ));
                 }
@@ -479,9 +525,11 @@ impl Glasem {
                     match gallery::Player::new(id, mid, data, title) {
                         Ok(player) => self.account.player = Some(player),
                         Err(_) => {
-                            self.error =
-                                "Не удалось воспроизвести запись. Проверьте формат и устройство."
-                                    .into()
+                            self.error = crate::lang::t(
+                                "Playback failed. Check the format and device.",
+                                "Не удалось воспроизвести запись. Проверьте формат и устройство.",
+                            )
+                            .into()
                         }
                     }
                 }
@@ -510,7 +558,10 @@ impl Glasem {
                 }
                 Event::DownloadFailed(e) => self.error = e,
                 Event::Downloaded => {
-                    self.account.notice = Some((Instant::now(), "Файл сохранён"));
+                    self.account.notice = Some((
+                        Instant::now(),
+                        crate::lang::t("File saved", "Файл сохранён"),
+                    ));
                     if let Some(c) = self.account.profile.as_mut() {
                         c.saved = true;
                     }
@@ -546,8 +597,13 @@ impl Glasem {
                                     c.details = None;
                                     let _ = self.link.tx.send(Request::Profile(id));
                                 }
-                                self.account.notice =
-                                    Some((Instant::now(), "Настройки встречи обновлены"));
+                                self.account.notice = Some((
+                                    Instant::now(),
+                                    crate::lang::t(
+                                        "Meeting settings updated",
+                                        "Настройки встречи обновлены",
+                                    ),
+                                ));
                             }
                             profile::Change::Mute(muted) => chat.muted = muted,
                             profile::Change::Name(first, last) => {
@@ -573,7 +629,11 @@ impl Glasem {
                 }
                 Event::Status(ok) => {
                     if !ok {
-                        self.error = "Telegram не подтвердил смену статуса.".into()
+                        self.error = crate::lang::t(
+                            "Telegram could not update your status.",
+                            "Telegram не подтвердил смену статуса.",
+                        )
+                        .into()
                     }
                 }
                 Event::Marked(id, read) => {
@@ -621,11 +681,21 @@ impl Glasem {
                         self.voice_command(calls::Command::End(call.id));
                     }
                     self.account.voice = None;
-                    self.error =
-                        "Поток изменений прерван. Перезапустите Glasem для сохранения удалений."
-                            .into()
+                    self.error = crate::lang::t(
+                        "Update stream interrupted. Restart Glasem to record deletions.",
+                        "Поток изменений прерван. Перезапустите Glasem для сохранения удалений.",
+                    )
+                    .into()
                 }
-                Event::Live(chat, m) => {
+                Event::MuteUpdate(id, mute) => {
+                    if let Some(c) = self.account.chats.iter_mut().find(|c| c.id == id) {
+                        c.muted = mute;
+                    }
+                }
+                Event::Live(chat, m, alert) => {
+                    if let Some(silent) = alert {
+                        self.incoming(ctx, chat, &m, silent);
+                    }
                     if self.prefs.save_bots
                         || self.account.chats.iter().any(|c| c.id == chat && !c.bot)
                     {
@@ -682,9 +752,11 @@ impl Glasem {
                     };
                     self.refresh();
                     if unavailable {
-                        self.error =
-                            "Локальный архив не прочитан. Новые копии останутся только в памяти."
-                                .into();
+                        self.error = crate::lang::t(
+                            "Local archive unavailable. New copies will stay in memory only.",
+                            "Локальный архив не прочитан. Новые копии останутся только в памяти.",
+                        )
+                        .into();
                     }
                 }
                 Event::Avatar(id, img) => {
@@ -709,6 +781,12 @@ impl Glasem {
                         && !folders.iter().any(|(id, _)| *id == self.account.filter)
                     {
                         self.account.filter = 0;
+                    }
+                    if !self.prefs.streamer
+                        && let Some(me) = chats.iter().find(|c| c.own_dialog)
+                        && !me.display_name.is_empty()
+                    {
+                        accounts::label(&me.display_name);
                     }
                     self.account.folders = folders;
                     chats.retain(|c| ids.insert(c.id));
@@ -793,8 +871,19 @@ impl Glasem {
                         bytes: std::borrow::Cow::Owned(img.into_raw()),
                     };
                     match arboard::Clipboard::new().and_then(|mut c| c.set_image(data)) {
-                        Ok(()) => self.account.notice = Some((Instant::now(), "Фото скопировано")),
-                        Err(_) => self.error = "Буфер обмена занят. Повторите копирование.".into(),
+                        Ok(()) => {
+                            self.account.notice = Some((
+                                Instant::now(),
+                                crate::lang::t("Photo copied", "Фото скопировано"),
+                            ))
+                        }
+                        Err(_) => {
+                            self.error = crate::lang::t(
+                                "Clipboard busy. Try copying again.",
+                                "Буфер обмена занят. Повторите копирование.",
+                            )
+                            .into()
+                        }
                     }
                 }
                 Event::Photo(id, mid, img) => {
@@ -826,7 +915,10 @@ impl Glasem {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
         if let Err(e) = self.account.archive.flush() {
-            self.error = format!("Ошибка сохранения истории. {e}");
+            self.error = crate::localized!(
+                "Could not save history. {e}",
+                "Ошибка сохранения истории. {e}"
+            );
         }
         if self.account.stage == Stage::Chats && self.account.viewer.is_none() {
             if self.pending.is_none()
@@ -876,12 +968,17 @@ impl Glasem {
     fn send(&mut self, id: i64) {
         let d = self.account.drafts.entry(id).or_default();
         if self.pending.is_some() {
-            self.error = "Дождитесь завершения загрузки и повторите отправку.".into();
+            self.error = crate::lang::t(
+                "Wait for the upload to finish, then send again.",
+                "Дождитесь завершения загрузки и повторите отправку.",
+            )
+            .into();
             return;
         }
         if !d.valid() {
             if !d.text.trim().is_empty() {
-                self.error = "Слишком длинное сообщение.".into();
+                self.error =
+                    crate::lang::t("Message too long.", "Слишком длинное сообщение.").into();
             }
             return;
         }
@@ -896,7 +993,7 @@ impl Glasem {
             } else {
                 let time = chrono::Local::now().format("%H:%M").to_string();
                 let text = if draft.file.is_some() {
-                    format!("Файл  {}", draft.text)
+                    crate::localized!("File  {}", "Файл  {}", draft.text)
                 } else {
                     draft.text
                 };
@@ -966,6 +1063,15 @@ impl eframe::App for Glasem {
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         present::begin(ctx);
         self.update_network(ctx);
+        self.account
+            .tray
+            .tick(frame, self.prefs.notifications.enabled);
+        let dest = notify::clicked();
+        if dest != 0 {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            self.select(dest);
+        }
         if ctx.style().visuals.hyperlink_color != self.prefs.accent() {
             ctx.style_mut(|s| {
                 s.visuals.hyperlink_color = self.prefs.accent();
@@ -988,7 +1094,8 @@ impl eframe::App for Glasem {
         let manual=ctx.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::B)||i.events.iter().any(|e|matches!(e,eframe::egui::Event::Key{physical_key:Some(Key::B),pressed:true,repeat:false,modifiers,..} if modifiers.ctrl && modifiers.shift)));
         let key = Id::new("layer-ready");
         let start = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(key, Instant::now));
-        let startup = Id::new("layer-initialized");
+        let split_ready = matches!(self.account.stage, Stage::Demo | Stage::Chats);
+        let startup = Id::new(("layer-initialized", split_ready));
         if manual {
             self.prefs.system_acrylic =
                 self.prefs.frost && !self.prefs.wallpaper && !self.prefs.system_acrylic;
@@ -1000,14 +1107,15 @@ impl eframe::App for Glasem {
             self.account.notice = Some((
                 Instant::now(),
                 if self.prefs.system_acrylic {
-                    "Системный Acrylic"
+                    crate::lang::t("System Acrylic", "Системный Acrylic")
                 } else {
-                    "Живой фон · Air"
+                    crate::lang::t("Live background · Air", "Живой фон · Air")
                 },
             ));
             self.save_prefs();
         }
-        let mut reset = self.system_blur.set_compat(self.prefs.system_acrylic) || manual;
+        let rebuild = self.system_blur.set_compat(self.prefs.system_acrylic) || manual;
+        let mut reset = rebuild;
         if ctx.data(|d| d.get_temp::<bool>(startup)).is_none() {
             if start.elapsed() >= Duration::from_millis(850) {
                 ctx.data_mut(|d| d.insert_temp(startup, true));
@@ -1027,7 +1135,7 @@ impl eframe::App for Glasem {
                     .any(|e| matches!(e, eframe::egui::Event::WindowFocused(true)))
             })
         {
-            self.system_blur.restore(frame, reset);
+            self.system_blur.restore(frame, rebuild);
             ctx.request_repaint_after(Duration::from_millis(250));
         }
         self.glass.panels.borrow_mut().clear();
@@ -1103,7 +1211,8 @@ impl eframe::App for Glasem {
                         .inner_margin(10)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                if icon(ui, "close", "Закрыть", false) {
+                                if icon(ui, "close", crate::lang::t("Close", "Закрыть"), false)
+                                {
                                     self.error.clear();
                                 }
                                 ui.label(&self.error);
@@ -1155,17 +1264,23 @@ impl eframe::App for Glasem {
         if !split {
             panels.push(rect);
         }
-        self.acrylic = self.system_blur.update(
-            frame,
-            &panels,
-            if !self.prefs.wallpaper && self.prefs.frost {
-                self.prefs.blur.clamp(1, 48)
-            } else {
-                0
-            },
-            self.prefs.curve as f32,
-            ctx.pixels_per_point(),
-        );
+        self.acrylic = if start.elapsed() < Duration::from_millis(300)
+            || self.account.stage == Stage::Restore
+        {
+            false
+        } else {
+            self.system_blur.update(
+                frame,
+                &panels,
+                if !self.prefs.wallpaper && self.prefs.frost {
+                    self.prefs.blur.clamp(1, 48)
+                } else {
+                    0
+                },
+                self.prefs.curve as f32,
+                ctx.pixels_per_point(),
+            )
+        };
         self.emoji.paint(ctx);
         present::schedule(ctx, frame, rect);
         if split {
@@ -1210,7 +1325,7 @@ impl Glasem {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
-        self.prefs.layout = LayoutMode::ALL[n.min(5)].0;
+        self.prefs.layout = LayoutMode::all()[n.min(5)].0;
         self.settings = (6..9).contains(&n);
         if n >= 14 {
             self.account.call = None;
@@ -1284,7 +1399,8 @@ impl Glasem {
                             own: true,
                             day: "Сегодня".into(),
                             time: "12:20".into(),
-                            text: "Новая публикация в канале".into(),
+                            text: crate::lang::t("New channel post", "Новая публикация в канале")
+                                .into(),
                             ..Default::default()
                         },
                     ],
@@ -1475,7 +1591,7 @@ fn channel_composer_and_own_posts() {
         vec![Bubble {
             id: 1,
             own: true,
-            text: "Пост администратора".into(),
+            text: crate::lang::t("Admin post", "Пост администратора").into(),
             ..Default::default()
         }],
     );
@@ -1500,13 +1616,13 @@ fn channel_composer_and_own_posts() {
             })
             .collect::<Vec<_>>();
         assert_eq!(
-            text.iter().any(|t| t.galley.text() == "Публикация…"),
+            text.iter()
+                .any(|t| t.galley.text() == crate::lang::t("Post…", "Публикация…")),
             allowed
         );
-        assert!(
-            text.iter()
-                .any(|t| t.galley.text() == "Пост администратора" && t.pos.x < 640.)
-        );
+        assert!(text.iter().any(|t| t.galley.text()
+            == crate::lang::t("Admin post", "Пост администратора")
+            && t.pos.x < 640.));
     }
 }
 #[test]

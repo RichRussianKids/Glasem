@@ -183,7 +183,7 @@ impl Glasem {
         let s = &self.account.global;
         let mut clicked = None;
         if s.pending || s.due.is_some() {
-            ui.weak("Поиск в Telegram…");
+            ui.weak(crate::lang::t("Searching Telegram…", "Поиск в Telegram…"));
         }
         let page = s.page.as_ref()?;
         let mut row = |ui: &mut Ui, ch: &Chat, mid: i32, sub: String| {
@@ -223,7 +223,7 @@ impl Glasem {
             }
             if !header {
                 ui.separator();
-                ui.weak("Глобальный поиск");
+                ui.weak(crate::lang::t("Global search", "Глобальный поиск"));
                 header = true;
             }
             row(
@@ -238,7 +238,11 @@ impl Glasem {
             );
         }
         ui.separator();
-        ui.weak(format!("Сообщения · {}    Все чаты", page.total));
+        ui.weak(crate::localized!(
+            "Messages · {}    All chats",
+            "Сообщения · {}    Все чаты",
+            page.total
+        ));
         for (ch, mid, text) in &page.messages {
             row(
                 ui,
@@ -254,7 +258,10 @@ impl Glasem {
             );
         }
         if page.failed {
-            ui.weak("Часть результатов недоступна");
+            ui.weak(crate::lang::t(
+                "Some results are unavailable",
+                "Часть результатов недоступна",
+            ));
         }
         clicked
     }
@@ -362,7 +369,7 @@ fn right_click_shows_chat_actions() {
         let out = ctx.run(input, |ctx| {
             CentralPanel::default().show(ctx, |ui| app.sidebar(ui));
         });
-        visible=out.shapes.iter().any(|s|matches!(&s.shape,Shape::Text(t) if t.galley.text().contains("Открыть в новом окне")));
+        visible=out.shapes.iter().any(|s|matches!(&s.shape,Shape::Text(t) if t.galley.text().contains(crate::lang::t("Open in new window","Открыть в новом окне"))));
     }
     assert!(visible);
 }

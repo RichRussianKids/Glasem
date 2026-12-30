@@ -166,6 +166,7 @@ unsafe extern "system" fn after_swap(
     _: usize,
 ) -> isize {
     unsafe {
+        crate::notify::handle(msg, l);
         if msg == SUBMIT {
             let _ = SURFACE.try_with(|s| {
                 if let Ok(current) = s.try_borrow()
@@ -247,6 +248,7 @@ pub fn begin(ctx: &Context) {
             if let Some(t) = slot {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.fb));
                 gl.disable(glow::SCISSOR_TEST);
+                gl.color_mask(true, true, true, true);
                 gl.clear_color(0., 0., 0., 0.);
                 gl.clear(glow::COLOR_BUFFER_BIT);
             }

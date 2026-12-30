@@ -32,43 +32,55 @@ impl Chat {
     }
     pub fn subtitle(&self) -> String {
         if self.own_dialog {
-            return "Сохранённые сообщения".into();
+            return crate::lang::t("Saved messages", "Сохранённые сообщения").into();
         }
         if self.group {
-            return "Группа".into();
+            return crate::lang::t("Group", "Группа").into();
         }
         if self.channel {
-            return "Канал".into();
+            return crate::lang::t("Channel", "Канал").into();
         }
         if self.bot {
-            return "Бот".into();
+            return crate::lang::t("Bot", "Бот").into();
         }
         if self.id == 777000 {
-            return "Уведомления Telegram".into();
+            return crate::lang::t("Telegram notifications", "Уведомления Telegram").into();
         }
         if self.online() {
-            return "в сети".into();
+            return crate::lang::t("online", "в сети").into();
         }
         match self.presence {
             Presence::Seen(t) => last_seen(t, Local::now()),
-            Presence::Online(_) | Presence::Recently => "был(а) недавно".into(),
-            Presence::Week => "был(а) на этой неделе".into(),
-            Presence::Month => "был(а) в этом месяце".into(),
-            Presence::Unknown => "Время посещения недоступно".into(),
+            Presence::Online(_) | Presence::Recently => {
+                crate::lang::t("last seen recently", "был(а) недавно").into()
+            }
+            Presence::Week => {
+                crate::lang::t("last seen within a week", "был(а) на этой неделе").into()
+            }
+            Presence::Month => {
+                crate::lang::t("last seen within a month", "был(а) в этом месяце").into()
+            }
+            Presence::Unknown => {
+                crate::lang::t("Last seen unavailable", "Время посещения недоступно").into()
+            }
         }
     }
 }
 fn last_seen(t: i32, now: DateTime<Local>) -> String {
     let Some(time) = DateTime::from_timestamp(t.into(), 0) else {
-        return "Время посещения недоступно".into();
+        return crate::lang::t("Last seen unavailable", "Время посещения недоступно").into();
     };
     let time = time.with_timezone(&Local);
     let when = match (now.date_naive() - time.date_naive()).num_days() {
-        0 => "сегодня".into(),
-        1 => "вчера".into(),
+        0 => crate::lang::t("today", "сегодня").into(),
+        1 => crate::lang::t("yesterday", "вчера").into(),
         _ => time.format("%d.%m.%Y").to_string(),
     };
-    format!("был(а) {when} в {}", time.format("%H:%M"))
+    crate::localized!(
+        "last seen {when} at {}",
+        "был(а) {when} в {}",
+        time.format("%H:%M")
+    )
 }
 use crate::gallery::{Item, Tab};
 pub enum Change {
@@ -80,8 +92,9 @@ pub enum Change {
 pub async fn change(client: Client, peer: PeerRef, op: &Change) -> anyhow::Result<()> {
     match op {
         Change::Schedule => {
-            let random_id =
-                getrandom::u32().map_err(|_| anyhow::anyhow!("Ошибка Windows RNG"))? as i32;
+            let random_id = getrandom::u32().map_err(|_| {
+                anyhow::anyhow!(crate::lang::t("Windows RNG error", "Ошибка Windows RNG"))
+            })? as i32;
             client
                 .invoke(&tl::functions::phone::CreateGroupCall {
                     peer: peer.into(),
@@ -116,12 +129,18 @@ pub async fn change(client: Client, peer: PeerRef, op: &Change) -> anyhow::Resul
                     .into(),
                 })
                 .await?;
-            anyhow::ensure!(ok, "Telegram не подтвердил изменение уведомлений");
+            anyhow::ensure!(
+                ok,
+                crate::lang::t(
+                    "Telegram could not change notifications",
+                    "Telegram не подтвердил изменение уведомлений"
+                )
+            );
         }
         Change::Name(first, last) => {
             anyhow::ensure!(
                 peer.id.kind() == PeerKind::User && !first.is_empty(),
-                "Введите имя"
+                crate::lang::t("Enter a name", "Введите имя")
             );
             client
                 .invoke(&tl::functions::contacts::AddContact {
@@ -220,26 +239,31 @@ pub fn extras(ui: &mut Ui, d: &Details) -> Option<Extra> {
         }
     };
     if let Some(s) = &d.music {
-        field("music", s, "Музыка профиля", None);
+        field(
+            "music",
+            s,
+            crate::lang::t("Profile music", "Музыка профиля"),
+            None,
+        );
     }
     if let Some((name, user)) = &d.channel {
         field(
             "link",
             name,
-            "Личный канал",
+            crate::lang::t("Personal channel", "Личный канал"),
             user.clone().map(Extra::Channel),
         );
     }
     if let Some(n) = d.gifts.filter(|n| *n > 0) {
         field(
             "gift",
-            &format!("Подарки · {n}"),
-            "Открыть галерею",
+            &crate::localized!("Gifts · {n}", "Подарки · {n}"),
+            crate::lang::t("Open gallery", "Открыть галерею"),
             Some(Extra::Gifts),
         );
     }
     if let Some(b) = &d.birthday {
-        field("gift", b, "День рождения", None);
+        field("gift", b, crate::lang::t("Birthday", "День рождения"), None);
     }
     dest
 }
@@ -277,7 +301,9 @@ async fn room(client: &Client, call: Option<tl::enums::InputGroupCall>) -> Optio
     }
     Some(Room {
         call,
-        title: info.title.unwrap_or_else(|| "Голосовой чат".into()),
+        title: info
+            .title
+            .unwrap_or_else(|| crate::lang::t("Voice chat", "Голосовой чат").into()),
         count: info.participants_count,
         scheduled: info.schedule_date,
         subscribed: info.schedule_start_subscribed,
@@ -416,9 +442,9 @@ fn statuses() {
     c.presence = Presence::Week;
     assert!(!c.subtitle().contains(':'));
     let now = Local::now();
-    assert!(last_seen(now.timestamp() as i32, now).contains("сегодня"));
+    assert!(last_seen(now.timestamp() as i32, now).contains(crate::lang::t("today", "сегодня")));
     c.bot = true;
-    assert_eq!(c.subtitle(), "Бот");
+    assert_eq!(c.subtitle(), crate::lang::t("Bot", "Бот"));
 }
 fn action_tile(ui: &mut Ui, kind: &str, title: &str, enabled: bool) -> Response {
     let (r, response) = ui.allocate_exact_size(
@@ -470,7 +496,7 @@ fn row(ui: &mut Ui, kind: &str, value: &str, icon: &str, color: Color32) {
             ui.spacing_mut().item_spacing.y = 0.;
             if ui
                 .add(Button::new(RichText::new(value).size(14.).strong()).frame(false))
-                .on_hover_text("Скопировать")
+                .on_hover_text(crate::lang::t("Copy", "Скопировать"))
                 .clicked()
             {
                 ui.ctx().copy_text(value.to_owned());
@@ -528,7 +554,7 @@ impl Glasem {
         };
         let link = format!("https://t.me/{}", c.username);
         let area = ctx.content_rect();
-        Window::new("Профиль")
+        Window::new(crate::lang::t("Profile","Профиль"))
             .id(Id::new(("contact-card", id)))
             .title_bar(false)
             .resizable(false)
@@ -546,15 +572,15 @@ impl Glasem {
                 if c.own_dialog && !card.expanded{
                     ui.horizontal(|ui|{
                         ui.vertical(|ui|{
-                            ui.label(RichText::new("Избранное").font(font(17.,true)));
-                            if let Some(n)=card.counts.as_ref().and_then(|c|c.chats){ui.label(RichText::new(format!("Чатов  ·  {n}")).color(DIM));}
+                            ui.label(RichText::new(crate::lang::t("Saved Messages","Избранное")).font(font(17.,true)));
+                            if let Some(n)=card.counts.as_ref().and_then(|c|c.chats){ui.label(RichText::new(crate::localized!("Chats  ·  {n}","Чатов  ·  {n}")).color(DIM));}
                             else if card.counts.is_none(){ui.spinner();}
                         });
-                        ui.with_layout(Layout::right_to_left(Align::Center),|ui|{if icon(ui,"close","Закрыть",false){open=false;}});
+                        ui.with_layout(Layout::right_to_left(Align::Center),|ui|{if icon(ui,"close",crate::lang::t("Close","Закрыть"),false){open=false;}});
                     });
                     ui.add_space(9.);
                     ui.spacing_mut().item_spacing.y=2.;
-                    for (i,(tab,symbol,name)) in gallery::SAVED.into_iter().enumerate(){
+                    for (i,(tab,symbol,name)) in gallery::saved().into_iter().enumerate(){
                         let (r,response)=ui.allocate_exact_size(vec2(ui.available_width(),43.),Sense::click());
                         let t=ctx.animate_bool_with_time(response.id,response.hovered(),0.13);
                         let p=ui.painter();
@@ -575,54 +601,54 @@ impl Glasem {
     let p=ui.painter();
     if response.hovered(){p.rect_filled(r,10,white(22));}
     glyph(p,r.left_center()+vec2(23.,0.),"gift",MINT);
-    label(p,r.left_center()+vec2(54.,0.),Align2::LEFT_CENTER,"Мои подарки",15.,false,INK);
+    label(p,r.left_center()+vec2(54.,0.),Align2::LEFT_CENTER,crate::lang::t("My gifts","Мои подарки"),15.,false,INK);
     glyph(p,r.right_center()-vec2(16.,0.),"right",white(124));
     if response.on_hover_cursor(CursorIcon::PointingHand).clicked(){self.account.gifts=Some(if live{gifts::Gallery::profile(None)}else{gifts::Gallery::demo()});}
 }
-if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_none)) && ui.button("Обновить счётчики").clicked(){
+if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_none)) && ui.button(crate::lang::t("Refresh counts","Обновить счётчики")).clicked(){
                         card.counts=None;let _=self.link.tx.send(Request::SavedCounts(id));
                     }
                     return;
                 }
                 ui.horizontal(|ui| {
-                    if icon(ui, "close", "Закрыть", false) {
+                    if icon(ui, "close", crate::lang::t("Close","Закрыть"), false) {
                         open = false;
                     }
                     if card.expanded{
-                        if icon(ui,"left","Назад",false){card.expanded=false;card.selected=None;return;}
-                        let title=if c.own_dialog{gallery::SAVED.iter().find(|r|r.0==card.tab).map(|r|r.2).unwrap_or(&c.name)}else{&c.name};
+                        if icon(ui,"left",crate::lang::t("Back","Назад"),false){card.expanded=false;card.selected=None;return;}
+                        let title=if c.own_dialog{gallery::saved().iter().find(|r|r.0==card.tab).map(|r|r.2).unwrap_or(&c.name)}else{&c.name};
                         ui.add(Label::new(RichText::new(title).strong()).truncate());
                         return;
                     }
                     ui.label(
                         RichText::new(if c.channel {
-                            "Канал"
+                            crate::lang::t("Channel","Канал")
                         } else if c.group {
-                            "Группа"
+                            crate::lang::t("Group","Группа")
                         } else {
-                            "Профиль"
+                            crate::lang::t("Profile","Профиль")
                         })
                         .font(font(17., true)),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.visuals_mut().button_frame = false;
                         dots(ui,|ui| {
-                            if ui.button("Копировать ID").clicked() {
+                            if ui.button(crate::lang::t("Copy ID","Копировать ID")).clicked() {
                                 ctx.copy_text(id.to_string());
                                 ui.close();
                             }
-                            if !c.username.is_empty() && ui.button("Скопировать ссылку").clicked()
+                            if !c.username.is_empty() && ui.button(crate::lang::t("Copy link","Скопировать ссылку")).clicked()
                             {
                                 ctx.copy_text(link.clone());
                                 ui.close();
                             }
-                            if ui.button("Поиск по переписке").clicked() {
+                            if ui.button(crate::lang::t("Search messages","Поиск по переписке")).clicked() {
                                 find = true;
                                 goto = true;
                                 ui.close();
                             }
                         });
-                        if user && icon(ui,"edit","Редактировать контакт",card.edit.is_some())
+                        if user && icon(ui,"edit",crate::lang::t("Edit contact","Редактировать контакт"),card.edit.is_some())
                         {
                             card.edit = if card.edit.is_none() {
                                 Some((c.name.clone(), String::new()))
@@ -648,21 +674,21 @@ if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_no
                             ui.add_space(6.);
                             ui.label(RichText::new(&c.name).font(font(21., true)));
                             if c.verified {
-                                ui.colored_label(MINT, "Подтверждённый аккаунт");
+                                ui.colored_label(MINT, crate::lang::t("Verified account","Подтверждённый аккаунт"));
                             }
                             ui.colored_label(if c.online() { MINT } else { DIM }, c.subtitle());
                         });
                         ui.add_space(6.);
                         ui.horizontal(|ui| {
-                            if action_tile(ui,"phone","Звонок",self.callable(&c)).clicked(){
+                            if action_tile(ui,"phone",crate::lang::t("Call","Звонок"),self.callable(&c)).clicked(){
                                 self.account.dial=Some(c.clone());open=false;
                             }
-                            if action_tile(ui,if c.muted{"muted"}else{"bell"},if c.muted{"Вкл. звук"}else{"Без звука"},ready).clicked(){
+                            if action_tile(ui,if c.muted{"muted"}else{"bell"},if c.muted{crate::lang::t("Unmute","Вкл. звук")}else{crate::lang::t("Silent","Без звука")},ready).clicked(){
                                 self.request(Request::Change(id,Change::Mute(!c.muted)));
                             }
-                            let extra=action_tile(ui,"more","Ещё",true);
+                            let extra=action_tile(ui,"more",crate::lang::t("More","Ещё"),true);
                             Popup::menu(&extra).show(|ui|{
-                                if ui.add_enabled(self.pending.is_none(),Button::new("Перейти в чат"),
+                                if ui.add_enabled(self.pending.is_none(),Button::new(crate::lang::t("Go to chat","Перейти в чат")),
                                     )
                                     .clicked()
                                 {
@@ -672,7 +698,7 @@ if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_no
                                 if ui
                                     .add_enabled(
                                         self.pending.is_none(),
-                                        Button::new("Поиск по переписке"),
+                                        Button::new(crate::lang::t("Search messages","Поиск по переписке")),
                                     )
                                     .clicked()
                                 {
@@ -680,11 +706,11 @@ if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_no
                                     goto = true;
                                     ui.close();
                                 }
-                                if ui.button("Копировать ID").clicked() {
+                                if ui.button(crate::lang::t("Copy ID","Копировать ID")).clicked() {
                                     ctx.copy_text(id.to_string());
                                     ui.close();
                                 }
-                                if !c.username.is_empty() && ui.button("QR-код профиля").clicked()
+                                if !c.username.is_empty() && ui.button(crate::lang::t("Profile QR code","QR-код профиля")).clicked()
                                 {
                                     card.qr = !card.qr;
                                     ui.close();
@@ -696,19 +722,19 @@ if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_no
                             block().show(ui, |ui| {
                                 ui.set_width(310.);
                                 ui.spacing_mut().item_spacing.y=9.;
-                                ui.label(RichText::new("Изменить контакт").font(font(16.,true)));
-                                for (field,title) in [(first as &mut String,"Имя"),(last as &mut String,"Фамилия")]{
+                                ui.label(RichText::new(crate::lang::t("Edit contact","Изменить контакт")).font(font(16.,true)));
+                                for (field,title) in [(first as &mut String,crate::lang::t("First name","Имя")),(last as &mut String,crate::lang::t("Last name","Фамилия"))]{
                                     Frame::NONE.fill(white(15)).corner_radius(10).inner_margin(Margin::symmetric(12,7)).show(ui,|ui|{
                                         ui.label(RichText::new(title).color(DIM).size(12.));
                                         ui.add(TextEdit::singleline(field).frame(false).desired_width(286.).font(font(16.,false)).char_limit(64));
                                     });
                                 }
                                 ui.horizontal(|ui|{
-                                if ui.add(Button::new("Отмена").corner_radius(10).fill(white(16)).min_size(vec2(112.,36.))).clicked(){cancel_edit=true;}
+                                if ui.add(Button::new(crate::lang::t("Cancel","Отмена")).corner_radius(10).fill(white(16)).min_size(vec2(112.,36.))).clicked(){cancel_edit=true;}
                                 if ui
                                     .add_enabled(
                                         ready && !first.trim().is_empty(),
-                                        Button::new(RichText::new("Сохранить").color(Color32::from_rgb(12,40,44))).fill(MINT).corner_radius(10).min_size(vec2(188.,36.)),
+                                        Button::new(RichText::new(crate::lang::t("Save","Сохранить")).color(Color32::from_rgb(12,40,44))).fill(MINT).corner_radius(10).min_size(vec2(188.,36.)),
                                     )
                                     .clicked()
                                 {
@@ -725,19 +751,19 @@ if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_no
                             ui.set_width(310.);
                             let blue = Color32::from_rgb(39, 146, 224);
                             let green = Color32::from_rgb(43, 165, 102);
-                            row(ui, "Телефон", &phone, "phone", green);
+                            row(ui, crate::lang::t("Phone","Телефон"), &phone, "phone", green);
                             if !c.username.is_empty() {
                                 ui.horizontal(|ui| {
                                     ui.allocate_ui(vec2(260., 39.), |ui| {
                                         row(
                                             ui,
-                                            "Имя пользователя",
+                                            crate::lang::t("Username","Имя пользователя"),
                                             &format!("@{}", c.username),
                                             "user",
                                             blue,
                                         )
                                     });
-                                    if icon(ui,"qr","QR-код профиля",card.qr)
+                                    if icon(ui,"qr",crate::lang::t("Profile QR code","QR-код профиля"),card.qr)
                                     {
                                         card.qr = !card.qr;
                                     }
@@ -751,7 +777,7 @@ if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_no
                                     ui.spinner();
                                 }
                                 Some(None) => {
-                                    ui.small("Описание недоступно");
+                                    ui.small(crate::lang::t("Description unavailable","Описание недоступно"));
                                 }
                                 Some(Some(info)) => {
 if !self.prefs.streamer && let Some(dest)=extras(ui,info){match dest{Extra::Channel(name)=>{self.account.resolve=Some(name);open=false;},Extra::Gifts=>self.account.gifts=Some(if live{gifts::Gallery::profile((!c.own_dialog).then_some(id))}else{gifts::Gallery::demo()})}}
@@ -759,16 +785,16 @@ if !self.prefs.streamer && let Some(dest)=extras(ui,info){match dest{Extra::Chan
                                         ui.colored_label(MINT,&room.title);
                                         if let Some(at)=room.scheduled.and_then(|ts|DateTime::from_timestamp(ts.into(),0)){
                                             ui.label(at.with_timezone(&Local).format("%d.%m.%Y  %H:%M").to_string());
-                                            if ui.add_enabled(ready,Button::new(if room.subscribed{"Отменить напоминание"}else{"Напомнить о начале"})).clicked(){
+                                            if ui.add_enabled(ready,Button::new(if room.subscribed{crate::lang::t("Cancel reminder","Отменить напоминание")}else{crate::lang::t("Remind me when it starts","Напомнить о начале")})).clicked(){
                                                 self.request(Request::Change(id,Change::Reminder(room.call.clone(),!room.subscribed)));
                                             }
                                         }else{
-                                            ui.label(format!("В эфире · {}",room.count));
+                                            ui.label(crate::localized!("Live · {}","В эфире · {}",room.count));
                                             ui.weak(room.participants.join(", "));
                                             if self.account.call.is_none()&&self.account.voice.is_some(){
-                                                ui.menu_button("Присоединиться к разговору",|ui|{
-                                                    ui.label("Войти под своим именем? Glasem откроет аудиоустройства. Микрофон будет выключен.");
-                                                    if ui.button("Войти без звука микрофона").clicked(){
+                                                ui.menu_button(crate::lang::t("Join conversation","Присоединиться к разговору"),|ui|{
+                                                    ui.label(crate::lang::t("Join as yourself? Glasem will open your audio devices with your microphone muted.","Войти под своим именем? Glasem откроет аудиоустройства. Микрофон будет выключен."));
+                                                    if ui.button(crate::lang::t("Join muted","Войти без звука микрофона")).clicked(){
                                                         self.voice_command(crate::calls::Command::Join(id,room.call.clone()));
                                                         open=false;ui.close();
                                                     }
@@ -776,19 +802,19 @@ if !self.prefs.streamer && let Some(dest)=extras(ui,info){match dest{Extra::Chan
                                             }
                                         }
                                     }else if c.group && ready{
-                                        ui.menu_button("Запланировать голосовой чат",|ui|{
-                                            ui.label("Создать встречу через 30 минут для всей группы? Нужны права администратора.");
-                                            if ui.button("Создать встречу").clicked(){self.request(Request::Change(id,Change::Schedule));ui.close();}
+                                        ui.menu_button(crate::lang::t("Schedule voice chat","Запланировать голосовой чат"),|ui|{
+                                            ui.label(crate::lang::t("Schedule a group meeting in 30 minutes? Admin rights required.","Создать встречу через 30 минут для всей группы? Нужны права администратора."));
+                                            if ui.button(crate::lang::t("Create meeting","Создать встречу")).clicked(){self.request(Request::Change(id,Change::Schedule));ui.close();}
                                         });
                                     }
-                                    row(ui, "Местоположение", &info.address, "location", green);
+                                    row(ui, crate::lang::t("Location","Местоположение"), &info.address, "location", green);
                                     if let Some(n) = info.count {
                                         ui.label(format!(
                                             "{} · {n}",
                                             if c.channel {
-                                                "Подписчики"
+                                                crate::lang::t("Subscribers","Подписчики")
                                             } else {
-                                                "Участники"
+                                                crate::lang::t("Members","Участники")
                                             }
                                         ));
                                     }
@@ -802,19 +828,19 @@ if !self.prefs.streamer && let Some(dest)=extras(ui,info){match dest{Extra::Chan
                             }
                         });
                         }
-                        if let Some(n)=card.items.first().and_then(|item|item.total){ui.weak(format!("Всего · {n}"));}
+                        if let Some(n)=card.items.first().and_then(|item|item.total){ui.weak(crate::localized!("Total · {n}","Всего · {n}"));}
                         if !c.own_dialog{ScrollArea::horizontal()
                             .id_salt("gallery-tabs")
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 3.;
                                     for (tab, name) in [
-                                        (Tab::Media, "Медиа"),
-                                        (Tab::Saved, "Сохранённое"),
-                                        (Tab::Files, "Файлы"),
-                                        (Tab::Links, "Ссылки"),
-                                        (Tab::Music, "Музыка"),
-                                        (Tab::Voice, "Голосовые"),
+                                        (Tab::Media, crate::lang::t("Media","Медиа")),
+                                        (Tab::Saved, crate::lang::t("Saved","Сохранённое")),
+                                        (Tab::Files, crate::lang::t("Files","Файлы")),
+                                        (Tab::Links, crate::lang::t("Links","Ссылки")),
+                                        (Tab::Music, crate::lang::t("Music","Музыка")),
+                                        (Tab::Voice, crate::lang::t("Voice","Голосовые")),
                                         (Tab::Gif, "GIF"),
                                     ] {
                                         let active = tab == card.tab;
@@ -852,7 +878,7 @@ if !self.prefs.streamer && let Some(dest)=extras(ui,info){match dest{Extra::Chan
 if let Some(i) = card.selected
                             && let Some(item) = card.items.get(i)
                         {
-                            if icon(ui,"left","Назад к списку",false) {
+                            if icon(ui,"left",crate::lang::t("Back to list","Назад к списку"),false) {
                                 card.selected = None;
                             }
                             if let Some(img) = self
@@ -878,14 +904,14 @@ if let Some(i) = card.selected
                                     ui.hyperlink_to(snippet(url, 36), url);
                                 }
                             }
-                            if ui.button("Скопировать текст").clicked() {
+                            if ui.button(crate::lang::t("Copy text","Скопировать текст")).clicked() {
                                 ctx.copy_text(item.text.clone());
                             }
                             if matches!(card.tab,Tab::Music|Tab::Voice)
                                 && ui
                                     .add_enabled(
                                         ready && self.account.call.is_none(),
-                                        Button::new("Воспроизвести"),
+                                        Button::new(crate::lang::t("Play","Воспроизвести")),
                                     )
                                     .clicked()
                             {
@@ -895,7 +921,7 @@ if let Some(i) = card.selected
                                 card.tab,
                                 Tab::Files | Tab::Media | Tab::Photos | Tab::Videos | Tab::Music | Tab::Voice | Tab::Gif
                             ) && ui
-                                .add_enabled(ready, Button::new("Сохранить файл…"))
+                                .add_enabled(ready, Button::new(crate::lang::t("Save file…","Сохранить файл…")))
                                 .clicked()
                                 && let Some(path) = rfd::FileDialog::new()
                                     .set_file_name(if let Some(ref filename)=item.filename{filename.as_str()}else if item.photo {
@@ -910,7 +936,7 @@ if let Some(i) = card.selected
                                 self.request(Request::Download(id, item.id, path));
                             }
                             if card.saved {
-                                ui.colored_label(MINT, "Файл сохранён");
+                                ui.colored_label(MINT, crate::lang::t("File saved","Файл сохранён"));
                             }
                         } else {
                             let mut clicked = None;
@@ -932,7 +958,7 @@ if let Some(i) = card.selected
                                                     ui.painter(),
                                                     r.center(),
                                                     Align2::CENTER_CENTER,
-                                                    "Медиа",
+                                                    crate::lang::t("Media","Медиа"),
                                                     12.,
                                                     false,
                                                     DIM,
@@ -969,7 +995,7 @@ if let Some(i) = card.selected
                                 }
                             }
                             if card.failed {
-                                if ui.button("Повторить загрузку").clicked() {
+                                if ui.button(crate::lang::t("Retry download","Повторить загрузку")).clicked() {
                                     card.failed = false;
                                     card.more = true;
                                 }
@@ -990,7 +1016,7 @@ if let Some(i) = card.selected
                                 card.failed = !card.busy;
                             } else if card.items.is_empty() {
                                 ui.vertical_centered(|ui| {
-                                    ui.small("Здесь пока пусто");
+                                    ui.small(crate::lang::t("Nothing here yet","Здесь пока пусто"));
                                 });
                             }
                         }

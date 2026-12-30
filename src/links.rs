@@ -233,7 +233,13 @@ pub fn confirmation(ctx: &Context) {
         )
         .show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 60.).clamp(240., 390.));
-            ui.label(RichText::new("Открыть ссылку в браузере?").font(crate::font(19., true)));
+            ui.label(
+                RichText::new(crate::lang::t(
+                    "Open this link in your browser?",
+                    "Открыть ссылку в браузере?",
+                ))
+                .font(crate::font(19., true)),
+            );
             if let Ok(parsed) = url::Url::parse(&url)
                 && let Some(host) = parsed.host_str()
             {
@@ -244,15 +250,15 @@ pub fn confirmation(ctx: &Context) {
             });
             ui.add_space(6.);
             ui.horizontal(|ui| {
-                if ui.button("Отмена").clicked() {
+                if ui.button(crate::lang::t("Cancel", "Отмена")).clicked() {
                     dismiss = true;
                 }
-                if ui.button("Копировать").clicked() {
+                if ui.button(crate::lang::t("Copy", "Копировать")).clicked() {
                     ctx.copy_text(url.clone());
                     dismiss = true;
                 }
                 if ui
-                    .button(RichText::new("Открыть").color(crate::MINT))
+                    .button(RichText::new(crate::lang::t("Open", "Открыть")).color(crate::MINT))
                     .clicked()
                 {
                     ctx.open_url(OpenUrl::new_tab(url.clone()));

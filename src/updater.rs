@@ -95,7 +95,7 @@ impl Updater {
         }
         if !self.enabled {
             self.enabled = true;
-            self.status = "Проверяю GitHub…";
+            self.status = crate::lang::t("Checking GitHub…", "Проверяю GitHub…");
             let (tx, rx) = mpsc::channel();
             self.pending = Some(rx);
             let repaint = ctx.clone();
@@ -111,10 +111,19 @@ impl Updater {
             self.status = match result {
                 Ok(Some(bytes)) => {
                     self.ready = Some(bytes);
-                    "Обновление установится при выходе."
+                    crate::lang::t(
+                        "Update will install on exit.",
+                        "Обновление установится при выходе.",
+                    )
                 }
-                Ok(None) => "Новых стабильных версий Rust нет.",
-                Err(()) => "Ошибка проверки. Выключите и включите ещё раз.",
+                Ok(None) => crate::lang::t(
+                    "No new stable Rust releases.",
+                    "Новых стабильных версий Rust нет.",
+                ),
+                Err(()) => crate::lang::t(
+                    "Check failed. Toggle off and on to retry.",
+                    "Ошибка проверки. Выключите и включите ещё раз.",
+                ),
             };
         }
     }
@@ -126,9 +135,12 @@ impl Updater {
     }
 }
 fn replace(target: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = target
-        .parent()
-        .ok_or_else(|| io::Error::other("Нет папки приложения"))?;
+    let dir = target.parent().ok_or_else(|| {
+        io::Error::other(crate::lang::t(
+            "Application folder missing",
+            "Нет папки приложения",
+        ))
+    })?;
     let mut staged = tempfile::NamedTempFile::new_in(dir)?;
     staged.write_all(bytes)?;
     staged.as_file().sync_all()?;

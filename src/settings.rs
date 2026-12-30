@@ -1,15 +1,51 @@
 use super::*;
-const SECTIONS: [(&str, &str, [u8; 3]); 9] = [
-    ("Оформление", "palette", [77, 158, 225]),
-    ("AyuGram", "ghost", [146, 110, 220]),
-    ("Аккаунт и обновления", "refresh", [83, 183, 135]),
-    ("Настройки", "settings", [77, 129, 196]),
-    ("Контакты", "user", [229, 147, 56]),
-    ("Звонки", "phone", [61, 180, 123]),
-    ("Папки чатов", "folder", [94, 144, 238]),
-    ("Устройства", "device", [89, 183, 201]),
-    ("Звук и камера", "music", [190, 112, 212]),
-];
+fn sections() -> [(&'static str, &'static str, [u8; 3]); 11] {
+    [
+        (
+            crate::lang::t("Appearance", "Оформление"),
+            "palette",
+            [77, 158, 225],
+        ),
+        ("AyuGram", "ghost", [146, 110, 220]),
+        (
+            crate::lang::t("Account and updates", "Аккаунт и обновления"),
+            "refresh",
+            [83, 183, 135],
+        ),
+        (
+            crate::lang::t("Settings", "Настройки"),
+            "settings",
+            [77, 129, 196],
+        ),
+        (
+            crate::lang::t("Contacts", "Контакты"),
+            "user",
+            [229, 147, 56],
+        ),
+        (crate::lang::t("Calls", "Звонки"), "phone", [61, 180, 123]),
+        (
+            crate::lang::t("Chat folders", "Папки чатов"),
+            "folder",
+            [94, 144, 238],
+        ),
+        (
+            crate::lang::t("Devices", "Устройства"),
+            "device",
+            [89, 183, 201],
+        ),
+        (
+            crate::lang::t("Sound and camera", "Звук и камера"),
+            "music",
+            [190, 112, 212],
+        ),
+        (lang::t("Accounts", "Аккаунты"), "user", [66, 164, 235]),
+        (
+            lang::t("Notifications", "Уведомления"),
+            "bell",
+            [239, 137, 69],
+        ),
+    ]
+}
 impl Glasem {
     pub fn open_settings(&mut self, n: usize) {
         self.tab = n;
@@ -37,7 +73,7 @@ impl Glasem {
         let subtitle = me
             .map(|c| {
                 if c.username.is_empty() {
-                    "Мой профиль".into()
+                    crate::lang::t("My profile", "Мой профиль").into()
                 } else {
                     format!("@{}", c.username)
                 }
@@ -86,6 +122,28 @@ impl Glasem {
         match self.tab {
             3 => {
                 self.identity(ui, true);
+                ui.horizontal(|ui| {
+                    ui.label(lang::t("Language", "Язык"));
+                    if ui
+                        .selectable_value(&mut self.prefs.russian, false, "English")
+                        .changed()
+                        || ui
+                            .selectable_value(&mut self.prefs.russian, true, "Русский")
+                            .changed()
+                    {
+                        lang::set(self.prefs.russian);
+                        if matches!(self.prefs.edit_label.as_str(), "edited  " | "изм.  ") {
+                            self.prefs.edit_label = lang::t("edited  ", "изм.  ").into();
+                        }
+                        for c in &mut self.account.chats {
+                            if c.own_dialog {
+                                c.name = lang::t("Saved Messages", "Избранное").into();
+                            }
+                        }
+                        self.next_sync = Instant::now();
+                        *save = true;
+                    }
+                });
                 if !self.prefs.streamer
                     && let Some(info) = &self.account.identity
                     && let Some(dest) = profile::extras(ui, info)
@@ -103,16 +161,16 @@ impl Glasem {
                 ui.add_space(6.);
                 ui.add(
                     TextEdit::singleline(&mut self.account.settings_search)
-                        .hint_text("Поиск по разделам")
+                        .hint_text(crate::lang::t("Search settings", "Поиск по разделам"))
                         .margin(Margin::symmetric(12, 9))
                         .desired_width(325.),
                 );
                 let q = self.account.settings_search.to_lowercase();
-                for group in [&[0, 1, 6][..], &[4, 5, 8][..], &[7, 2][..]] {
+                for group in [&[0, 1, 6][..], &[4, 5, 8][..], &[10, 9, 7, 2][..]] {
                     let ids: Vec<usize> = group
                         .iter()
                         .copied()
-                        .filter(|n: &usize| SECTIONS[*n].0.to_lowercase().contains(&q))
+                        .filter(|n: &usize| sections()[*n].0.to_lowercase().contains(&q))
                         .collect();
                     if ids.is_empty() {
                         continue;
@@ -124,7 +182,7 @@ impl Glasem {
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 0.;
                             for n in ids {
-                                let (name, symbol, [r, g, b]) = SECTIONS[n];
+                                let (name, symbol, [r, g, b]) = sections()[n];
                                 let (row, response) = ui.allocate_exact_size(
                                     vec2(ui.available_width(), 46.),
                                     Sense::click(),
@@ -160,13 +218,13 @@ impl Glasem {
             4 | 5 => {
                 let calls = self.tab == 5;
                 ui.label(if calls {
-                    "Выберите собеседника для звонка"
+                    crate::lang::t("Choose who to call", "Выберите собеседника для звонка")
                 } else {
-                    "Контакты в ваших чатах"
+                    crate::lang::t("Contacts in your chats", "Контакты в ваших чатах")
                 });
                 ui.add(
                     TextEdit::singleline(&mut self.account.settings_search)
-                        .hint_text("Имя или @username"),
+                        .hint_text(crate::lang::t("Name or @username", "Имя или @username")),
                 );
                 let query = self
                     .account
@@ -214,7 +272,10 @@ impl Glasem {
             }
             6 => {
                 *save |= ui
-                    .checkbox(&mut self.prefs.hide_all, "Скрыть папку «Все»")
+                    .checkbox(
+                        &mut self.prefs.hide_all,
+                        crate::lang::t("Hide All folder", "Скрыть папку «Все»"),
+                    )
                     .changed();
                 if self.prefs.hide_all && self.account.filter == 0 {
                     self.account.filter = 1;
@@ -239,9 +300,15 @@ impl Glasem {
                     }
                 }
                 if self.account.stage != Stage::Chats {
-                    ui.label("Требуется вход в Telegram");
+                    ui.label(crate::lang::t(
+                        "Telegram sign-in required",
+                        "Требуется вход в Telegram",
+                    ));
                 } else if ui
-                    .add_enabled(self.pending.is_none(), Button::new("Обновить список"))
+                    .add_enabled(
+                        self.pending.is_none(),
+                        Button::new(crate::lang::t("Refresh list", "Обновить список")),
+                    )
                     .clicked()
                 {
                     self.request(Request::Devices);
@@ -250,6 +317,8 @@ impl Glasem {
                     ui.spinner();
                 }
             }
+            10 => self.prefs.notifications.panel(ui, save),
+            9 => accounts::panel(ui, &mut self.error, self.prefs.streamer),
             8 => {
                 let (r, hit) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::click());
@@ -259,7 +328,7 @@ impl Glasem {
                     p,
                     r.left_center() + vec2(13., 0.),
                     Align2::LEFT_CENTER,
-                    "Принимать личные звонки",
+                    crate::lang::t("Receive private calls", "Принимать личные звонки"),
                     14.,
                     true,
                     INK,
@@ -279,12 +348,12 @@ impl Glasem {
                     self.voice_command(calls::Command::Incoming(self.prefs.incoming_calls));
                     *save = true;
                 }
-                ui.label("Микрофон и динамики Windows по умолчанию");
-                ui.weak("Камера №1 · включается вручную в видеозвонке. При прямой связи собеседник может узнать ваш IP-адрес.");
+                devices::panel(ui, &mut self.prefs.device, save);
                 if ui
                     .add_sized(
                         [ui.available_width(), 38.],
-                        Button::new("История звонков").corner_radius(14),
+                        Button::new(crate::lang::t("Call history", "История звонков"))
+                            .corner_radius(14),
                     )
                     .clicked()
                 {
@@ -296,12 +365,12 @@ impl Glasem {
     }
     pub fn settings_header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            if self.tab != 3 && icon(ui, "left", "Назад", false) {
+            if self.tab != 3 && icon(ui, "left", crate::lang::t("Back", "Назад"), false) {
                 self.open_settings(3);
             }
-            ui.label(RichText::new(SECTIONS[self.tab].0).strong().size(19.));
+            ui.label(RichText::new(sections()[self.tab].0).strong().size(19.));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icon(ui, "close", "Закрыть", false) {
+                if icon(ui, "close", crate::lang::t("Close", "Закрыть"), false) {
                     self.settings = false;
                 }
             });

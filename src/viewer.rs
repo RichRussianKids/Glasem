@@ -42,7 +42,11 @@ fn button(ui: &mut Ui, c: Pos2, k: &str, tip: &str) -> bool {
 impl Glasem {
     pub fn copy_photo(&mut self, peer: i64, mid: i32) {
         if self.pending.is_some() {
-            self.error = "Подождите завершения загрузки и повторите копирование".into();
+            self.error = crate::lang::t(
+                "Wait for the download to finish, then copy again",
+                "Подождите завершения загрузки и повторите копирование",
+            )
+            .into();
             return;
         }
         self.request(Request::CopyPhoto(peer, mid));
@@ -216,19 +220,24 @@ impl Glasem {
                     ui,
                     r.right_top() + vec2(-24., 23.),
                     "close",
-                    "Закрыть  ·  Esc",
+                    crate::lang::t("Close  ·  Esc", "Закрыть  ·  Esc"),
                 );
                 if button(
                     ui,
                     r.right_top() + vec2(-70., 23.),
                     "max",
-                    "Полный экран  ·  F11",
+                    crate::lang::t("Full screen  ·  F11", "Полный экран  ·  F11"),
                 ) || ctx.input(|i| i.key_pressed(Key::F11))
                 {
                     v.full = !v.full;
                     ctx.send_viewport_cmd(ViewportCommand::Fullscreen(v.full));
                 }
-                if button(ui, r.right_top() + vec2(-116., 23.), "min", "Свернуть") {
+                if button(
+                    ui,
+                    r.right_top() + vec2(-116., 23.),
+                    "min",
+                    crate::lang::t("Minimize", "Свернуть"),
+                ) {
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
                 }
                 let base = r.right_bottom() - vec2(27., 27.);
@@ -236,35 +245,55 @@ impl Glasem {
                     ui,
                     base - vec2(186., 0.),
                     "copy",
-                    "Копировать фото · Ctrl+C",
+                    crate::lang::t("Copy photo · Ctrl+C", "Копировать фото · Ctrl+C"),
                 );
-                if let Some((at, "Фото скопировано")) = self.account.notice
+                if let Some((at, note)) = self.account.notice
+                    && note == crate::lang::t("Photo copied", "Фото скопировано")
                     && at.elapsed().as_secs() < 3
                 {
                     label(
                         ui.painter(),
                         r.center_top() + vec2(0., 24.),
                         Align2::CENTER_CENTER,
-                        "Фото скопировано",
+                        crate::lang::t("Photo copied", "Фото скопировано"),
                         14.,
                         true,
                         MINT,
                     );
                     ctx.request_repaint_after(Duration::from_secs(3));
                 }
-                if button(ui, base, "download", "Сохранить оригинал") {
+                if button(
+                    ui,
+                    base,
+                    "download",
+                    crate::lang::t("Save original", "Сохранить оригинал"),
+                ) {
                     save = true;
                 }
-                if button(ui, base - vec2(46., 0.), "rotate", "Повернуть")
-                    || ctx.input(|i| i.key_pressed(Key::R))
+                if button(
+                    ui,
+                    base - vec2(46., 0.),
+                    "rotate",
+                    crate::lang::t("Rotate", "Повернуть"),
+                ) || ctx.input(|i| i.key_pressed(Key::R))
                 {
                     v.turns = (v.turns + 1) % 4;
                     v.pan = Vec2::ZERO;
                 }
-                if button(ui, base - vec2(94., 0.), "plus", "Увеличить") {
+                if button(
+                    ui,
+                    base - vec2(94., 0.),
+                    "plus",
+                    crate::lang::t("Zoom in", "Увеличить"),
+                ) {
                     delta += 0.22;
                 }
-                if button(ui, base - vec2(140., 0.), "shrink", "Уменьшить") {
+                if button(
+                    ui,
+                    base - vec2(140., 0.),
+                    "shrink",
+                    crate::lang::t("Zoom out", "Уменьшить"),
+                ) {
                     delta -= 0.22;
                 }
                 v.zoom = (v.zoom * delta.exp()).clamp(1., 8.);
@@ -298,7 +327,7 @@ impl Glasem {
                         ui,
                         r.left_center() + vec2(35., 0.),
                         "left",
-                        "Предыдущее фото",
+                        crate::lang::t("Previous photo", "Предыдущее фото"),
                     ) || ctx.input(|i| i.key_pressed(Key::ArrowLeft)))
                 {
                     next = v.index.checked_sub(1);
@@ -309,7 +338,7 @@ impl Glasem {
                         ui,
                         r.right_center() - vec2(35., 0.),
                         "right",
-                        "Следующее фото",
+                        crate::lang::t("Next photo", "Следующее фото"),
                     ) || ctx.input(|i| i.key_pressed(Key::ArrowRight)))
                 {
                     next = Some(v.index + 1);
@@ -319,7 +348,8 @@ impl Glasem {
                     ui.painter(),
                     bottom,
                     Align2::LEFT_CENTER,
-                    format!(
+                    crate::localized!(
+                        "{}    {} of {}",
                         "{}    {} из {}",
                         snippet(&entry.name, 28),
                         v.index + 1 + (total - v.entries.len()),

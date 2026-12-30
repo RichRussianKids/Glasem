@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use cpal::{
     Device, SampleFormat, Stream, StreamConfig,
-    traits::{DeviceTrait, HostTrait, StreamTrait},
+    traits::{DeviceTrait, StreamTrait},
 };
 use crangram_voip::tgcalls::TgCallsSession;
 use std::{
@@ -52,17 +52,23 @@ fn format(dev: &Device, input: bool) -> Result<StreamConfig> {
         cfg.sample_format() == SampleFormat::F32
             && cfg.channels() > 0
             && (8000..=192000).contains(&cfg.sample_rate().0),
-        "Нужен аудиоформат Windows Float32 (8–192 кГц)"
+        crate::lang::t(
+            "Windows Float32 audio required (8–192 kHz)",
+            "Нужен аудиоформат Windows Float32 (8–192 кГц)"
+        )
     );
     Ok(cfg.into())
 }
 impl Audio {
     pub fn open(muted: bool) -> Result<Self> {
-        let host = cpal::default_host();
-        let mic = host.default_input_device().context("Микрофон не найден")?;
-        let speaker = host
-            .default_output_device()
-            .context("Динамики не найдены")?;
+        let mic = crate::devices::device(true).context(crate::lang::t(
+            "Microphone unavailable",
+            "Микрофон недоступен",
+        ))?;
+        let speaker = crate::devices::device(false).context(crate::lang::t(
+            "Speakers unavailable",
+            "Динамики недоступны",
+        ))?;
         let ic = format(&mic, true)?;
         let oc = format(&speaker, false)?;
         let input = Arc::new(Mutex::new(VecDeque::with_capacity(FRAME * 5)));
@@ -98,7 +104,10 @@ impl Audio {
                 move |_| err.store(true, Ordering::Release),
                 None,
             )
-            .context("Проверьте доступ Glasem к микрофону в Windows")?;
+            .context(crate::lang::t(
+                "Check Windows microphone access for Glasem",
+                "Проверьте доступ Glasem к микрофону в Windows",
+            ))?;
         let (queue, err) = (output.clone(), failed.clone());
         let channels = oc.channels as usize;
         let play = speaker.build_output_stream(
@@ -145,7 +154,10 @@ impl Audio {
     }
     pub fn take_frame(&mut self) -> Result<Option<[i16; FRAME]>> {
         if self.failed.load(Ordering::Acquire) {
-            bail!("Устройство звука отключено")
+            bail!(crate::lang::t(
+                "Audio device disconnected",
+                "Устройство звука отключено"
+            ))
         }
         let mut samples = [0i16; FRAME];
         let mut queue = self.input.lock().unwrap();

@@ -20,15 +20,15 @@ pub enum Kind {
 impl Kind {
     fn title(self) -> &'static str {
         match self {
-            Self::All => "Все",
-            Self::Mine => "От меня",
-            Self::Pins => "Закреплённые",
-            Self::Polls => "Опросы",
-            Self::Links => "Ссылки",
-            Self::Files => "Файлы",
-            Self::Photos => "Фото и видео",
-            Self::Music => "Музыка",
-            Self::Voice => "Голосовые",
+            Self::All => crate::lang::t("All", "Все"),
+            Self::Mine => crate::lang::t("From me", "От меня"),
+            Self::Pins => crate::lang::t("Pinned", "Закреплённые"),
+            Self::Polls => crate::lang::t("Polls", "Опросы"),
+            Self::Links => crate::lang::t("Links", "Ссылки"),
+            Self::Files => crate::lang::t("Files", "Файлы"),
+            Self::Photos => crate::lang::t("Photos and videos", "Фото и видео"),
+            Self::Music => crate::lang::t("Music", "Музыка"),
+            Self::Voice => crate::lang::t("Voice", "Голосовые"),
         }
     }
     fn filter(self) -> F {
@@ -81,7 +81,10 @@ pub async fn fetch(c: Client, peer: PeerRef, mode: Mode) -> anyhow::Result<Vec<B
             while let Some(m) = older.next().await? {
                 result.push(network::bubble(&m));
             }
-            anyhow::ensure!(result.iter().any(|m| m.id == mid), "Сообщение недоступно");
+            anyhow::ensure!(
+                result.iter().any(|m| m.id == mid),
+                crate::lang::t("Message unavailable", "Сообщение недоступно")
+            );
             while let Some(m) = newer.next().await? {
                 result.push(network::bubble(&m));
             }
@@ -234,11 +237,11 @@ impl Browser {
     ) {
         if self.context() {
             ui.horizontal(|ui| {
-                if icon(ui, "left", "Вернуться", false) {
+                if icon(ui, "left", crate::lang::t("Back", "Вернуться"), false) {
                     self.back(find);
                 }
-                ui.label("Фрагмент переписки");
-                if ui.button("К новым").clicked() {
+                ui.label(crate::lang::t("Conversation excerpt", "Фрагмент переписки"));
+                if ui.button(crate::lang::t("Newer", "К новым")).clicked() {
                     *self = Self::default();
                     *find = None;
                 }
@@ -255,9 +258,12 @@ impl Browser {
                         TextEdit::singleline(q)
                             .id(editor)
                             .hint_text(if demo {
-                                "Поиск в переписке"
+                                crate::lang::t("Search messages", "Поиск в переписке")
                             } else {
-                                "Поиск · Enter по всему чату"
+                                crate::lang::t(
+                                    "Search · Enter for full history",
+                                    "Поиск · Enter по всему чату",
+                                )
                             })
                             .desired_width(w)
                             .margin(Margin::symmetric(8, 6)),
@@ -271,12 +277,22 @@ impl Browser {
                     };
                 }
                 if !demo
-                    && (icon(ui, "search", "Искать в Telegram", false) || enter)
+                    && (icon(
+                        ui,
+                        "search",
+                        crate::lang::t("Search Telegram", "Искать в Telegram"),
+                        false,
+                    ) || enter)
                     && (!q.trim().is_empty() || self.kind != Kind::All)
                 {
                     self.request(id, Mode::Search(q.trim().into(), self.kind, 0), link);
                 }
-                close = icon(ui, "close", "Закрыть поиск", false);
+                close = icon(
+                    ui,
+                    "close",
+                    crate::lang::t("Close search", "Закрыть поиск"),
+                    false,
+                );
             });
             if !demo {
                 ScrollArea::horizontal()
@@ -316,13 +332,19 @@ impl Browser {
         if self.busy() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.weak("Загрузка из Telegram…");
+                ui.weak(crate::lang::t(
+                    "Loading from Telegram…",
+                    "Загрузка из Telegram…",
+                ));
             });
         }
         if self.failed {
             ui.horizontal(|ui| {
-                ui.weak("Не удалось загрузить сообщения");
-                if ui.button("Закрыть").clicked() {
+                ui.weak(crate::lang::t(
+                    "Could not load messages",
+                    "Не удалось загрузить сообщения",
+                ));
+                if ui.button(crate::lang::t("Close", "Закрыть")).clicked() {
                     self.failed = false;
                 }
             });

@@ -30,18 +30,23 @@ pub enum LayoutMode {
     Compact,
 }
 impl LayoutMode {
-    pub const ALL: [(Self, &'static str); 6] = [
-        (Self::Glasem, "Glasem"),
-        (Self::Telegram, "Telegram"),
-        (Self::Mirror, "Зеркало"),
-        (Self::Middle, "Центр"),
-        (Self::Studio, "Студия"),
-        (Self::Compact, "Компакт"),
-    ];
+    pub fn all() -> [(Self, &'static str); 6] {
+        [
+            (Self::Glasem, "Glasem"),
+            (Self::Telegram, "Telegram"),
+            (Self::Mirror, crate::lang::t("Mirror", "Зеркало")),
+            (Self::Middle, crate::lang::t("Center", "Центр")),
+            (Self::Studio, crate::lang::t("Studio", "Студия")),
+            (Self::Compact, crate::lang::t("Compact", "Компакт")),
+        ]
+    }
 }
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub notifications: crate::notify::Options,
+    pub russian: bool,
+    pub device: crate::devices::Choice,
     pub accent_rgb: [u8; 3],
     pub accent_alpha: u8,
     pub menu_color: [u8; 3],
@@ -93,9 +98,12 @@ impl Default for Settings {
             menu_color: [21, 24, 32],
             menu_alpha: 204,
             menu_blur: 10,
+            notifications: Default::default(),
+            russian: false,
+            device: Default::default(),
             accent_rgb: [115, 190, 255],
             accent_alpha: 90,
-            edit_label: "изм.  ".into(),
+            edit_label: crate::lang::t("edited  ", "изм.  ").into(),
             incoming_calls: false,
             zoom: 90,
             curve: 16,
@@ -301,11 +309,26 @@ pub fn demo() -> (Vec<Chat>, Vec<Bubble>) {
         ("Алиса Ким", "Тогда до встречи у воды!", "18:42", 0),
         ("Студия Север", "Лёша: Посмотрите свежий макет", "18:36", 3),
         ("Марк Серов", "Где брали эти объективы?", "17:58", 1),
-        ("Избранное", "Идеи для поездки", "16:20", 0),
+        (
+            crate::lang::t("Saved Messages", "Избранное"),
+            "Идеи для поездки",
+            "16:20",
+            0,
+        ),
         ("Кино по пятницам", "Вера: Беру билеты", "15:07", 0),
         ("Даша Волкова", "Спасибо за плейлист!", "14:22", 0),
-        ("Кирилл Орлов", "Фотография", "вчера", 0),
-        ("Город в кадре", "Ночная съёмка на набережной", "вчера", 8),
+        (
+            "Кирилл Орлов",
+            crate::lang::t("Photo", "Фотография"),
+            crate::lang::t("yesterday", "вчера"),
+            0,
+        ),
+        (
+            "Город в кадре",
+            "Ночная съёмка на набережной",
+            crate::lang::t("yesterday", "вчера"),
+            8,
+        ),
     ];
     let chats = rows
         .iter()
@@ -368,7 +391,7 @@ pub fn demo() -> (Vec<Chat>, Vec<Bubble>) {
 
 #[test]
 fn theme_settings_round_trip() {
-    for (layout, _) in LayoutMode::ALL {
+    for (layout, _) in LayoutMode::all() {
         let prefs = Settings {
             layout,
             blur: 48,

@@ -29,7 +29,12 @@ fn config(
     ice_servers: Vec<WebRtcIceServer>,
 ) -> Result<TgCallsConfig> {
     let mut entropy = [0; 32];
-    getrandom::fill(&mut entropy).map_err(|_| anyhow::anyhow!("Нет системной энтропии"))?;
+    getrandom::fill(&mut entropy).map_err(|_| {
+        anyhow::anyhow!(crate::lang::t(
+            "System entropy unavailable",
+            "Нет системной энтропии"
+        ))
+    })?;
     Ok(TgCallsConfig {
         call_key,
         is_outgoing,
@@ -71,7 +76,10 @@ impl Media {
         // This engine advertises its mapped address even with TURN. Fail closed when Telegram forbids P2P.
         ensure!(
             pc.p2p_allowed,
-            "Telegram запретил прямое соединение. Звонки только через ретранслятор пока недоступны."
+            crate::lang::t(
+                "Telegram blocked direct connections. Relay-only calls are not supported yet.",
+                "Telegram запретил прямое соединение. Звонки только через ретранслятор пока недоступны."
+            )
         );
         let peer = handle(pc.id, pc.access_hash);
         let servers: Vec<_> = pc
@@ -93,7 +101,10 @@ impl Media {
             .collect();
         ensure!(
             !servers.is_empty(),
-            "Нет совместимых серверов Telegram WebRTC"
+            crate::lang::t(
+                "No compatible Telegram WebRTC servers",
+                "Нет совместимых серверов Telegram WebRTC"
+            )
         );
         let socket = UdpSocket::bind("0.0.0.0:0")?;
         socket.set_nonblocking(true)?;
@@ -184,12 +195,15 @@ impl Media {
             .iter()
             .any(|e| matches!(e, TgCallsOutput::Disconnected(_)))
         {
-            bail!("Звонок прерван")
+            bail!(crate::lang::t("Call interrupted", "Звонок прерван"))
         }
-        ensure!(!self.signal.is_closed(), "Ошибка связи с Telegram");
+        ensure!(
+            !self.signal.is_closed(),
+            crate::lang::t("Telegram connection error", "Ошибка связи с Telegram")
+        );
         ensure!(
             self.last_rx.elapsed().as_secs() < 30,
-            "Нет ответа от собеседника"
+            crate::lang::t("No response from peer", "Нет ответа от собеседника")
         );
         let connected = self.tg.is_connected();
         if connected {
@@ -208,9 +222,12 @@ impl Media {
             self.audio = None;
         }
         for data in self.tg.drain_signaling() {
-            self.signal
-                .try_send(data)
-                .map_err(|_| anyhow::anyhow!("Канал связи перегружен"))?;
+            self.signal.try_send(data).map_err(|_| {
+                anyhow::anyhow!(crate::lang::t(
+                    "Connection overloaded",
+                    "Канал связи перегружен"
+                ))
+            })?;
         }
         for (addr, bytes) in self.tg.drain_udp() {
             if public(addr) {

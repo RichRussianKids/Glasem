@@ -14,9 +14,7 @@ use windows_sys::Win32::{
 };
 
 pub fn path(file: &str) -> Result<PathBuf> {
-    let dir =
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("Нет LOCALAPPDATA")?).join("Glasem");
-    fs::create_dir_all(&dir)?;
+    let dir = crate::accounts::dir()?;
     Ok(dir.join(file))
 }
 
@@ -86,8 +84,11 @@ pub fn load() -> Result<Option<(i32, MemorySession)>> {
 pub fn save(api_id: i32, session: &MemorySession) -> Result<()> {
     let dc = session
         .dc_option(session.home_dc_id()?)?
-        .context("Нет дата-центра")?;
-    ensure!(dc.auth_key.is_some(), "Нет ключа сеанса");
+        .context(crate::lang::t("No data center", "Нет дата-центра"))?;
+    ensure!(
+        dc.auth_key.is_some(),
+        crate::lang::t("Missing session key", "Нет ключа сеанса")
+    );
     let bytes = dpapi(serde_json::to_vec(&Saved { api_id, dc })?, true)?;
     let temp = path("session.tmp")?;
     fs::write(&temp, bytes)?;
@@ -96,6 +97,7 @@ pub fn save(api_id: i32, session: &MemorySession) -> Result<()> {
 }
 
 pub fn clear() -> Result<()> {
+    let _ = fs::remove_file(path("label.bin")?);
     let p = path(FILE)?;
     if p.try_exists()? {
         fs::remove_file(p)?;

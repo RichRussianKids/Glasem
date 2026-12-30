@@ -43,7 +43,7 @@ fn from_attributes(attributes: &[t::DocumentAttribute]) -> Option<Audio> {
         }
     })?;
     let title = if audio.voice {
-        "Голосовое сообщение".to_owned()
+        crate::lang::t("Voice message", "Голосовое сообщение").to_owned()
     } else {
         let name = audio
             .title
@@ -56,7 +56,7 @@ fn from_attributes(attributes: &[t::DocumentAttribute]) -> Option<Audio> {
                     _ => None,
                 })
             })
-            .unwrap_or("Аудиозапись");
+            .unwrap_or(crate::lang::t("Audio", "Аудиозапись"));
         if let Some(performer) = audio
             .performer
             .as_deref()
@@ -138,9 +138,9 @@ fn play_button(ui: &mut Ui, r: Rect, key: Id, playing: bool, enabled: bool) -> b
         && response
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(if playing {
-                "Пауза"
+                crate::lang::t("Pause", "Пауза")
             } else {
-                "Воспроизвести"
+                crate::lang::t("Play", "Воспроизвести")
             })
             .clicked()
 }
@@ -199,7 +199,10 @@ fn progress(
                 ui.data_mut(|d| d.insert_temp(key, failed));
             }
             if ui.data(|d| d.get_temp::<bool>(key)).unwrap_or_default() {
-                response.on_hover_text("Не удалось перемотать эту запись");
+                response.on_hover_text(crate::lang::t(
+                    "Cannot seek in this recording",
+                    "Не удалось перемотать эту запись",
+                ));
             } else {
                 response.on_hover_text(clock(dest));
             }
@@ -307,7 +310,11 @@ impl Player {
         }
         let level = self.sink.volume().clamp(0., 1.);
         line(&p, volume, level, true);
-        slider.on_hover_text(format!("Громкость · {:.0} %", level * 100.));
+        slider.on_hover_text(crate::localized!(
+            "Volume · {:.0} %",
+            "Громкость · {:.0} %",
+            level * 100.
+        ));
         let stop = ui
             .interact(close, id.with("close"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
@@ -315,7 +322,8 @@ impl Player {
             p.rect_filled(close, 10, white(21));
         }
         glyph(&p, close.center(), "close", INK);
-        stop.on_hover_text("Закрыть плеер").clicked()
+        stop.on_hover_text(crate::lang::t("Close player", "Закрыть плеер"))
+            .clicked()
     }
 }
 
@@ -399,7 +407,10 @@ fn metadata_and_clock() {
     assert_eq!(clock(music.duration), "1:01:12");
     attr.voice = true;
     let voice = from_attributes(&[t::DocumentAttribute::Audio(attr)]).unwrap();
-    assert_eq!(voice.title, "Голосовое сообщение");
+    assert_eq!(
+        voice.title,
+        crate::lang::t("Voice message", "Голосовое сообщение")
+    );
     assert!(from_attributes(&[]).is_none());
 }
 #[test]

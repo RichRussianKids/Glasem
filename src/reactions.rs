@@ -138,7 +138,7 @@ impl Picker {
         let (id, mid) = self.target?;
         let mut open = true;
         let mut selected = None;
-        Window::new("Реакции")
+        Window::new(crate::lang::t("Reactions", "Реакции"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -148,7 +148,10 @@ impl Picker {
                     .add(
                         TextEdit::singleline(&mut self.query)
                             .desired_width(f32::INFINITY)
-                            .hint_text("Поиск по названию или эмодзи"),
+                            .hint_text(crate::lang::t(
+                                "Search by name or emoji",
+                                "Поиск по названию или эмодзи",
+                            )),
                     )
                     .changed()
                 {
@@ -158,12 +161,20 @@ impl Picker {
                 let q = self.query.trim().to_lowercase();
                 if self.catalog.premium
                     && !q.is_empty()
-                    && ui.button("Найти Premium по эмодзи или ID").clicked()
+                    && ui
+                        .button(crate::lang::t(
+                            "Find Premium emoji by emoji or ID",
+                            "Найти Premium по эмодзи или ID",
+                        ))
+                        .clicked()
                 {
                     self.search = Some(q.clone());
                 }
                 if self.catalog.items.is_empty() {
-                    ui.weak("Каталог реакций пока недоступен");
+                    ui.weak(crate::lang::t(
+                        "Reaction catalog unavailable",
+                        "Каталог реакций пока недоступен",
+                    ));
                 }
                 ScrollArea::vertical().max_height(344.).show(ui, |ui| {
                     for (head, list) in

@@ -86,14 +86,18 @@ async fn params(client: &Client) -> Result<(tl::types::messages::DhConfig, Zeroi
         })
         .await?
     else {
-        bail!("Нет настроек звонков")
+        bail!(crate::lang::t(
+            "Missing call settings",
+            "Нет настроек звонков"
+        ))
     };
     ensure!(
         dh.random.len() == 256 && dh.p.len() == 256 && dh.g > 0,
-        "Неверные параметры звонка"
+        crate::lang::t("Invalid call parameters", "Неверные параметры звонка")
     );
     let mut secret = Zeroizing::new([0u8; 256]);
-    getrandom::fill(&mut secret[..]).map_err(|_| anyhow::anyhow!("Ошибка Windows RNG"))?;
+    getrandom::fill(&mut secret[..])
+        .map_err(|_| anyhow::anyhow!(crate::lang::t("Windows RNG error", "Ошибка Windows RNG")))?;
     for (a, b) in secret.iter_mut().zip(&dh.random) {
         *a ^= *b;
     }
@@ -135,7 +139,9 @@ impl Active {
         let (dh, secret) = params(client).await?;
         let (session, action) = VoipCallSession::new_outgoing(
             self.view.peer,
-            getrandom::u32().map_err(|_| anyhow::anyhow!("Ошибка Windows RNG"))? as i32,
+            getrandom::u32().map_err(|_| {
+                anyhow::anyhow!(crate::lang::t("Windows RNG error", "Ошибка Windows RNG"))
+            })? as i32,
             DhParams {
                 p: &dh.p,
                 g: dh.g as u32,
@@ -153,7 +159,10 @@ impl Active {
             ..
         } = action
         else {
-            bail!("Не удалось создать вызов")
+            bail!(crate::lang::t(
+                "Could not create call",
+                "Не удалось создать вызов"
+            ))
         };
         let e::phone::PhoneCall::Call(res) = client
             .invoke(&phone::RequestCall {
@@ -165,7 +174,7 @@ impl Active {
             })
             .await?;
         let Call::Waiting(w) = res.phone_call else {
-            bail!("Звонок недоступен")
+            bail!(crate::lang::t("Call unavailable", "Звонок недоступен"))
         };
         self.view.id = w.id;
         self.hash = w.access_hash;
@@ -176,10 +185,10 @@ impl Active {
         let hash = self
             .offer
             .take()
-            .context("Вызов уже завершён")?
+            .context(crate::lang::t("Call already ended", "Вызов уже завершён"))?
             .try_into()
             .ok()
-            .context("Ошибка приглашения")?;
+            .context(crate::lang::t("Invitation failed", "Ошибка приглашения"))?;
         let (dh, secret) = params(client).await?;
         let (mut session, _) = VoipCallSession::new_incoming(
             self.view.id,
@@ -198,7 +207,7 @@ impl Active {
             },
         )?;
         let CallAction::AcceptCall { g_b, .. } = session.accept()? else {
-            bail!("Вызов недоступен")
+            bail!(crate::lang::t("Call unavailable", "Вызов недоступен"))
         };
         let e::phone::PhoneCall::Call(res) = client
             .invoke(&phone::AcceptCall {
@@ -220,10 +229,16 @@ impl Active {
         {
             ensure!(
                 accepted.participant_id == self.view.peer && supports(&accepted.protocol),
-                "Версия звонка не поддерживается"
+                crate::lang::t(
+                    "Unsupported call version",
+                    "Версия звонка не поддерживается"
+                )
             );
             self.view.phase = Phase::Connecting;
-            let session = self.session.as_mut().context("Нет сеанса")?;
+            let session = self
+                .session
+                .as_mut()
+                .context(crate::lang::t("No session", "Нет сеанса"))?;
             let CallAction::ConfirmCall {
                 g_a,
                 key_fingerprint,
@@ -235,7 +250,10 @@ impl Active {
                 vec![],
             )?
             else {
-                bail!("Нет подтверждения вызова")
+                bail!(crate::lang::t(
+                    "Call not confirmed",
+                    "Нет подтверждения вызова"
+                ))
             };
             let e::phone::PhoneCall::Call(res) = client
                 .invoke(&phone::ConfirmCall {
@@ -249,7 +267,10 @@ impl Active {
         }
         match call {
             Call::Waiting(w) if self.outgoing && self.media.is_none() => {
-                ensure!(w.participant_id == self.view.peer, "Неверный адресат");
+                ensure!(
+                    w.participant_id == self.view.peer,
+                    crate::lang::t("Invalid recipient", "Неверный адресат")
+                );
                 if let Some(s) = &mut self.session {
                     s.set_call_handle(w.id, w.access_hash);
                 }
@@ -262,7 +283,7 @@ impl Active {
                     pc.id == self.view.id
                         && pc.video == self.view.screen.is_some()
                         && supports(&pc.protocol),
-                    "Несовместимая версия звонка"
+                    crate::lang::t("Incompatible call version", "Несовместимая версия звонка")
                 );
                 ensure!(
                     (if self.outgoing {
@@ -270,16 +291,19 @@ impl Active {
                     } else {
                         pc.admin_id
                     }) == self.view.peer,
-                    "Неверный собеседник"
+                    crate::lang::t("Invalid peer", "Неверный собеседник")
                 );
-                let session = self
-                    .session
-                    .as_mut()
-                    .context("Звонок принят на другом устройстве")?;
+                let session = self.session.as_mut().context(crate::lang::t(
+                    "Answered on another device",
+                    "Звонок принят на другом устройстве",
+                ))?;
                 if !self.outgoing {
                     session.on_call_confirmed(&pc.g_a_or_b, pc.key_fingerprint, vec![])?;
                 }
-                let key = session.shared_key().copied().context("Нет ключа звонка")?;
+                let key = session
+                    .shared_key()
+                    .copied()
+                    .context(crate::lang::t("Missing call key", "Нет ключа звонка"))?;
                 self.view.emoji = session
                     .metrics(0)
                     .emojis
@@ -300,7 +324,9 @@ impl Active {
                 self.since = Instant::now();
                 self.view.phase = Phase::Connecting;
             }
-            Call::Discarded(_) | Call::Empty(_) => bail!("Вызов завершён"),
+            Call::Discarded(_) | Call::Empty(_) => {
+                bail!(crate::lang::t("Call ended", "Вызов завершён"))
+            }
             _ => {}
         }
         Ok(())
@@ -329,7 +355,7 @@ impl Active {
         }
         ensure!(
             self.view.phase == Phase::Talking || self.since.elapsed().as_secs() < 55,
-            "Нет ответа"
+            crate::lang::t("No answer", "Нет ответа")
         );
         Ok(false)
     }
@@ -383,7 +409,7 @@ impl Controller {
         match cmd {
             Command::Join(peer, call) if peer < 0 && self.active.is_none() => {
                 let e::InputGroupCall::Call(ref room) = call else {
-                    bail!("Нет ID встречи")
+                    bail!(crate::lang::t("No meeting ID", "Нет ID встречи"))
                 };
                 let mut a = Active::new(peer, room.id, 0, None, false);
                 a.view.phase = Phase::Connecting;
@@ -437,9 +463,9 @@ impl Controller {
                         self.finish(
                             None,
                             match d.reason {
-                                Some(End::Busy) => "Занято",
-                                Some(End::Missed) => "Нет ответа",
-                                _ => "Звонок завершён",
+                                Some(End::Busy) => crate::lang::t("Busy", "Занято"),
+                                Some(End::Missed) => crate::lang::t("No answer", "Нет ответа"),
+                                _ => crate::lang::t("Call ended", "Звонок завершён"),
                             },
                         );
                         return Ok(());
@@ -447,7 +473,13 @@ impl Controller {
                     if a.view.phase == Phase::Incoming
                         && matches!(*call, Call::Call(_) | Call::Accepted(_))
                     {
-                        self.finish(None, "Звонок принят на другом устройстве");
+                        self.finish(
+                            None,
+                            crate::lang::t(
+                                "Answered on another device",
+                                "Звонок принят на другом устройстве",
+                            ),
+                        );
                         return Ok(());
                     }
                     a.update(&self.client, *call).await?;
@@ -490,7 +522,10 @@ impl Controller {
                         } else {
                             End::Hangup
                         };
-                        self.finish(Some(reason), "Звонок завершён");
+                        self.finish(
+                            Some(reason),
+                            crate::lang::t("Call ended", "Звонок завершён"),
+                        );
                         return Ok(());
                     }
                     Command::Mute(id, off) if id == a.view.id => {
@@ -530,12 +565,12 @@ pub async fn run(
         let result = tokio::select! {
             cmd=rx.recv()=>{
                 let Some(cmd)=cmd else{break};
-                tokio::time::timeout(Duration::from_secs(16),actor.command(cmd)).await.unwrap_or_else(|_|Err(anyhow::anyhow!("Telegram не ответил")))
+                tokio::time::timeout(Duration::from_secs(16),actor.command(cmd)).await.unwrap_or_else(|_|Err(anyhow::anyhow!(crate::lang::t("Telegram did not respond","Telegram не ответил"))))
             }
             _=timer.tick(),if actor.active.is_some()=>{
                 let a=actor.active.as_mut().unwrap();
                 let progress=if let Some(group)=&mut a.group{
-                    tokio::time::timeout(Duration::from_secs(6),group.pump()).await.unwrap_or_else(|_| Err(anyhow::anyhow!("Потеряно соединение с группой"))).map(|muted|{
+                    tokio::time::timeout(Duration::from_secs(6),group.pump()).await.unwrap_or_else(|_| Err(anyhow::anyhow!(crate::lang::t("Group connection lost","Потеряно соединение с группой")))).map(|muted|{
                         let changed=a.view.muted!=muted;a.view.muted=muted;changed
                     })
                 }else{a.pump()};
@@ -549,7 +584,10 @@ pub async fn run(
         if let Err(e) = result {
             actor.finish(
                 Some(End::Disconnect),
-                &format!("Не удалось продолжить звонок. {e}"),
+                &crate::localized!(
+                    "Could not resume call. {e}",
+                    "Не удалось продолжить звонок. {e}"
+                ),
             );
         }
     }

@@ -15,7 +15,7 @@ impl Glasem {
                     ui.painter(),
                     c + vec2(0., 24.),
                     Align2::CENTER_CENTER,
-                    "Выберите чат",
+                    crate::lang::t("Select a chat", "Выберите чат"),
                     23.,
                     true,
                     INK,
@@ -109,10 +109,22 @@ impl Glasem {
                     }
                     ui.add_space(24.);
                     ui.spacing_mut().item_spacing.x = 10.;
-                    if phone && icon(ui, "phone", "Позвонить в Telegram", false) {
+                    if phone
+                        && icon(
+                            ui,
+                            "phone",
+                            crate::lang::t("Call on Telegram", "Позвонить в Telegram"),
+                            false,
+                        )
+                    {
                         self.account.dial = Some(chat.clone());
                     }
-                    if icon(ui, "search", "Поиск в чате", self.account.find.is_some()) {
+                    if icon(
+                        ui,
+                        "search",
+                        crate::lang::t("Search chat", "Поиск в чате"),
+                        self.account.find.is_some(),
+                    ) {
                         self.account.browser = Default::default();
                         self.account.find = if self.account.find.is_some() {
                             None
@@ -122,18 +134,24 @@ impl Glasem {
                     }
                     ui.visuals_mut().button_frame = false;
                     dots(ui, |ui| {
-                        if ui.button("Профиль").clicked() {
+                        if ui.button(crate::lang::t("Profile", "Профиль")).clicked() {
                             self.open_profile(&chat);
                             ui.close();
                         }
-                        if ui.button("Копировать ID").clicked() {
+                        if ui
+                            .button(crate::lang::t("Copy ID", "Копировать ID"))
+                            .clicked()
+                        {
                             ctx.copy_text(id.to_string());
                             ui.close();
                         }
                         if self.account.stage == Stage::Chats {
                             for (read, name) in [
-                                (true, "Отметить прочитанным"),
-                                (false, "Отметить непрочитанным"),
+                                (true, crate::lang::t("Mark as read", "Отметить прочитанным")),
+                                (
+                                    false,
+                                    crate::lang::t("Mark as unread", "Отметить непрочитанным"),
+                                ),
                             ] {
                                 if ui
                                     .add_enabled(self.pending.is_none(), Button::new(name))
@@ -144,7 +162,10 @@ impl Glasem {
                                 }
                             }
                         }
-                        if ui.button("Настройки AyuGram").clicked() {
+                        if ui
+                            .button(crate::lang::t("AyuGram settings", "Настройки AyuGram"))
+                            .clicked()
+                        {
                             self.tab = 1;
                             self.settings = true;
                             ui.close();
@@ -175,7 +196,10 @@ impl Glasem {
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
                                     ui.set_width((ui.available_width() - 50.).max(50.));
-                                    ui.colored_label(self.prefs.accent(), "Закреплённое сообщение");
+                                    ui.colored_label(
+                                        self.prefs.accent(),
+                                        crate::lang::t("Pinned message", "Закреплённое сообщение"),
+                                    );
                                     if ui
                                         .add(Label::new(text).truncate().sense(Sense::click()))
                                         .clicked()
@@ -183,14 +207,24 @@ impl Glasem {
                                         jump = Some(mid);
                                     }
                                 });
-                                if icon(ui, "close", "Скрыть закрепление", false) {
+                                if icon(
+                                    ui,
+                                    "close",
+                                    crate::lang::t("Hide pinned message", "Скрыть закрепление"),
+                                    false,
+                                ) {
                                     self.account.dismissed.insert((id, mid));
                                 }
                             });
                         });
                 }
                 if self.account.hidden.iter().any(|(chat, _)| *chat == id)
-                    && ui.small_button("Вернуть скрытые сообщения").clicked()
+                    && ui
+                        .small_button(crate::lang::t(
+                            "Show hidden messages",
+                            "Вернуть скрытые сообщения",
+                        ))
+                        .clicked()
                 {
                     self.account.hidden.retain(|(chat, _)| *chat != id);
                 }
@@ -198,9 +232,12 @@ impl Glasem {
                     let shown = self.account.revealed.contains(&id);
                     if ui
                         .small_button(if shown {
-                            "Применить фильтр"
+                            crate::lang::t("Apply filter", "Применить фильтр")
                         } else {
-                            "Показать скрытые в этом чате"
+                            crate::lang::t(
+                                "Show hidden messages here",
+                                "Показать скрытые в этом чате",
+                            )
                         })
                         .clicked()
                     {
@@ -267,7 +304,7 @@ impl Glasem {
                         {
                             ui.vertical_centered(|ui| {
                                 if ui
-                                    .add_enabled(self.pending.is_none(), Button::new("Ранее"))
+                                    .add_enabled(self.pending.is_none(), Button::new(crate::lang::t("Earlier","Ранее")))
                                     .clicked()
                                 {
                                     earlier = Some(m.id);
@@ -291,7 +328,7 @@ impl Glasem {
                             visible(m)
                                 && (remote || query.is_empty() || m.text.to_lowercase().contains(&query))
                         })) {
-let m=*group.iter().find(|m|!m.text.is_empty()&&m.text!="Фотография").unwrap_or(&group[0]);
+let m=*group.iter().find(|m|!m.text.is_empty()&&m.text!=crate::lang::t("Photo","Фотография")).unwrap_or(&group[0]);
 if day != m.day {
                                 day = &m.day;
                                 let (band, _) = ui.allocate_exact_size(
@@ -360,14 +397,14 @@ let body=Frame::NONE
                                                 if m.deleted {
                                                     ui.colored_label(
                                                         Color32::from_rgb(255, 169, 138),
-                                                        "Удалено · локальная копия",
+                                                        crate::lang::t("Deleted · Local copy","Удалено · локальная копия"),
                                                     );
                                                 }
                                                 if let Some(mid) = m.reply {
                                                     let quote = rows
                                                         .iter()
                                                         .find(|r| r.id == mid && visible(r))
-                                                        .map(|r|links::preview(&r.text,&r.entities)).unwrap_or_else(||"Ответ на сообщение".into());
+                                                        .map(|r|links::preview(&r.text,&r.entities)).unwrap_or_else(||crate::lang::t("Replying to message","Ответ на сообщение").into());
 let quote_hit=ui.label(RichText::new(format!("│  {}",snippet(&self.prefs.display(&quote),48))).size(13.).color(self.prefs.accent()));
 if quote_hit.contains_pointer(){quoted=Some(mid);ui.ctx().set_cursor_icon(CursorIcon::PointingHand);}
                                                 }
@@ -404,9 +441,9 @@ if ui.rect_contains_pointer(r){ui.ctx().set_cursor_icon(CursorIcon::PointingHand
                                                             hovered_photo = response.contains_pointer();
                                                             ui.painter().rect_filled(r, 12, white(16));
                                                             let caption = if cached.is_some() {
-                                                                "Показать фото"
+                                                                crate::lang::t("Show photo","Показать фото")
                                                             } else {
-                                                                "Фото  ·  Загрузка…"
+                                                                crate::lang::t("Photo  ·  Loading…","Фото  ·  Загрузка…")
                                                             };
                                                             label(
                                                                 ui.painter(),
@@ -432,10 +469,10 @@ if ui.rect_contains_pointer(r){ui.ctx().set_cursor_icon(CursorIcon::PointingHand
                                                     }
                                                 }
                                                 if m.poll.is_none()&&!m.text.is_empty()
-                                                    && !(m.photo && m.text == "Фотография") && !(m.filename.is_some() && m.text=="Файл")
+                                                    && !(m.photo && m.text == crate::lang::t("Photo","Фотография")) && !(m.filename.is_some() && m.text==crate::lang::t("File","Файл"))
                                                 {
                                                     for caption in &group {
-    if !caption.text.is_empty() && !(caption.photo && caption.text=="Фотография")
+    if !caption.text.is_empty() && !(caption.photo && caption.text==crate::lang::t("Photo","Фотография"))
         && let Some(link)=links::formatted(ui,&self.prefs.display(&caption.text),self.prefs.size,&caption.entities,(id,caption.id)){
         hovered_link=Some(link);
     }
@@ -535,11 +572,11 @@ Popup::context_menu(&bubble_response)
                                                                 action = Some((m.id, Action::Reaction(Some(reactions::standard(emoji)))));
                                                                 ui.close();
                                                             }
-                                                        }if icon(ui,"right","Все реакции",false){self.account.picker.target=Some((id,m.id));ui.close();}
+                                                        }if icon(ui,"right",crate::lang::t("All reactions","Все реакции"),false){self.account.picker.target=Some((id,m.id));ui.close();}
 });
 if !m.reactions.is_empty()
                                                         && ui
-                                                            .add_enabled(self.pending.is_none(), Button::new("Убрать мои реакции"))
+                                                            .add_enabled(self.pending.is_none(), Button::new(crate::lang::t("Remove my reactions","Убрать мои реакции")))
                                                             .clicked()
                                                     {
                                                         action = Some((m.id, Action::Reaction(None)));
@@ -547,25 +584,25 @@ if !m.reactions.is_empty()
                                                     }
                                                     ui.separator();
                                                 }
-                                                if !m.deleted && chat.writable() && row(ui, "reply", "Ответить").clicked() {
+                                                if !m.deleted && chat.writable() && row(ui, "reply", crate::lang::t("Reply","Ответить")).clicked() {
                                                     reply = Some(m.id);
                                                     ui.close();
                                                 }
-                                                if looking&&!context&&row(ui,"reply","Показать в чате").clicked(){jump=Some(m.id);ui.close();}
-if m.photo&&!demo&&!m.deleted && row(ui,"copy","Копировать фото").clicked(){copy_photo=Some(popup_mid);ui.close();}
-if (!m.photo||(!m.text.is_empty()&&m.text!="Фотография"&&m.text!="Файл")) && row(ui, "copy", if m.photo{"Копировать подпись"}else{"Копировать"}).clicked() {
+                                                if looking&&!context&&row(ui,"reply",crate::lang::t("Show in chat","Показать в чате")).clicked(){jump=Some(m.id);ui.close();}
+if m.photo&&!demo&&!m.deleted && row(ui,"copy",crate::lang::t("Copy photo","Копировать фото")).clicked(){copy_photo=Some(popup_mid);ui.close();}
+if (!m.photo||(!m.text.is_empty()&&m.text!=crate::lang::t("Photo","Фотография")&&m.text!=crate::lang::t("File","Файл"))) && row(ui, "copy", if m.photo{crate::lang::t("Copy caption","Копировать подпись")}else{crate::lang::t("Copy","Копировать")}).clicked() {
                                                     ctx.copy_text(m.text.clone());
                                                     ui.close();
                                                 }
                                                 if let Some(name) = &m.filename
-                                                    && row(ui, "copy", "Имя файла").clicked()
+                                                    && row(ui, "copy", crate::lang::t("File name","Имя файла")).clicked()
                                                 {
                                                     ctx.copy_text(name.clone());
                                                     ui.close();
                                                 }
                                                 if !demo && !m.deleted {
                                                     ui.add_enabled_ui(self.pending.is_none(), |ui| {
-                                                        sub(ui, "lang", "Перевести", |ui| {
+                                                        sub(ui, "lang", crate::lang::t("Translate","Перевести"), |ui| {
                                                             for (lang, name) in [
                                                                 ("ru", "Русский"),
                                                                 ("en", "English"),
@@ -579,11 +616,11 @@ if (!m.photo||(!m.text.is_empty()&&m.text!="Фотография"&&m.text!="Фа
                                                                 }
                                                             }
                                                         });
-                                                        if row(ui, "send", "Переслать").clicked() {
+                                                        if row(ui, "send", crate::lang::t("Forward","Переслать")).clicked() {
                                                             forward = Some(m.id);
                                                             ui.close();
                                                         }
-                                                        if !chat.own_dialog && row(ui, "save", "В Избранное").clicked() {
+                                                        if !chat.own_dialog && row(ui, "save", crate::lang::t("Save to Saved Messages","В Избранное")).clicked() {
                                                             action = Some((m.id, Action::Save));
                                                             ui.close();
                                                         }
@@ -591,13 +628,13 @@ if (!m.photo||(!m.text.is_empty()&&m.text!="Фотография"&&m.text!="Фа
                                                             ui,
                                                             "pin",
                                                             if m.pinned {
-                                                                "Открепить"
+                                                                crate::lang::t("Unpin","Открепить")
                                                             } else {
-                                                                "Закрепить"
+                                                                crate::lang::t("Pin","Закрепить")
                                                             },
                                                             |ui| {
-                                                                ui.weak("Изменить закрепление для чата?");
-                                                                if ui.button("Подтвердить").clicked() {
+                                                                ui.weak(crate::lang::t("Change the pinned message for this chat?","Изменить закрепление для чата?"));
+                                                                if ui.button(crate::lang::t("Confirm","Подтвердить")).clicked() {
                                                                     action = Some((m.id, Action::Pin(!m.pinned)));
                                                                     ui.close();
                                                                 }
@@ -605,18 +642,18 @@ if (!m.photo||(!m.text.is_empty()&&m.text!="Фотография"&&m.text!="Фа
                                                         );
                                                     });
                                                 }
-                                                if !m.deleted && chat.writable() && (m.own || chat.edit_messages) && !m.photo && row(ui, "edit", "Изменить").clicked()
+                                                if !m.deleted && chat.writable() && (m.own || chat.edit_messages) && !m.photo && row(ui, "edit", crate::lang::t("Edit","Изменить")).clicked()
                                                 {
                                                     edit = Some((m.id, m.text.clone()));
                                                     ui.close();
                                                 }
                                                 ui.separator();
                                                 if let Some(edits) = self.account.archive.edits(id, m.id) {
-                                                    sub(ui, "history", "История правок", |ui| {
+                                                    sub(ui, "history", crate::lang::t("Edit history","История правок"), |ui| {
                                                         ui.set_max_width(320.);
                                                         ScrollArea::vertical().max_height(280.).show(ui, |ui| {
                                                             for (index, text) in edits.iter().enumerate().rev() {
-                                                                ui.weak(format!("Версия {}", index + 1));
+                                                                ui.weak(crate::localized!("Version {}","Версия {}", index + 1));
                                                                 ui.add(Label::new(text.as_str()).wrap());
                                                                 ui.separator();
                                                             }
@@ -624,20 +661,20 @@ if (!m.photo||(!m.text.is_empty()&&m.text!="Фотография"&&m.text!="Фа
                                                     });
                                                 }
 
-                                                sub(ui, "history", "Ещё", |ui| {
-                                                    if row(ui, "id", "Копировать ID").clicked() {
+                                                sub(ui, "history", crate::lang::t("More","Ещё"), |ui| {
+                                                    if row(ui, "id", crate::lang::t("Copy ID","Копировать ID")).clicked() {
                                                         ctx.copy_text(m.id.to_string());
                                                         ui.close();
                                                     }
                                                     if !m.deleted
                                                         && chat.writable()
                                                         && m.retainable
-                                                        && row(ui, "edit", "Повторить в черновике").clicked()
+                                                        && row(ui, "edit", crate::lang::t("Copy to draft","Повторить в черновике")).clicked()
                                                     {
                                                         repeat = Some(m.text.clone());
                                                         ui.close();
                                                     }
-                                                    if row(ui, "hide", "Скрыть до перезапуска").clicked() {
+                                                    if row(ui, "hide", crate::lang::t("Hide until restart","Скрыть до перезапуска")).clicked() {
                                                         hide = Some(m.id);
                                                         ui.close();
                                                     }
@@ -648,13 +685,13 @@ if (!m.photo||(!m.text.is_empty()&&m.text!="Фотография"&&m.text!="Фа
                                     });
                             });
                         }
-                        if context&&self.account.browser.newer&&let Some(last)=rows.last()&&ui.add_enabled(!self.account.browser.busy(),Button::new("Позже")).clicked(){later=Some(last.id);}
+                        if context&&self.account.browser.newer&&let Some(last)=rows.last()&&ui.add_enabled(!self.account.browser.busy(),Button::new(crate::lang::t("Later","Позже"))).clicked(){later=Some(last.id);}
 if day.is_empty()&&!self.account.browser.busy() {
                             ui.vertical_centered(|ui| {
                                 ui.label(if query.is_empty() {
-                                    "Нет сообщений"
+                                    crate::lang::t("No messages","Нет сообщений")
                                 } else {
-                                    "Ничего не найдено"
+                                    crate::lang::t("Nothing found","Ничего не найдено")
                                 });
                             });
                         }
@@ -662,7 +699,13 @@ if day.is_empty()&&!self.account.browser.busy() {
                     });
             });
         if center.is_some() && !located {
-            self.account.notice = Some((Instant::now(), "Сообщение скрыто или недоступно"));
+            self.account.notice = Some((
+                Instant::now(),
+                crate::lang::t(
+                    "Message hidden or unavailable",
+                    "Сообщение скрыто или недоступно",
+                ),
+            ));
         }
         if let Some(mid) = jump {
             if !remote
@@ -716,7 +759,9 @@ if day.is_empty()&&!self.account.browser.busy() {
                 }
                 d.text.push_str(&text);
             } else {
-                self.error = "Сначала завершите редактирование.".into();
+                self.error =
+                    crate::lang::t("Finish editing first.", "Сначала завершите редактирование.")
+                        .into();
             }
         }
         if let Some(mid) = forward {
@@ -783,7 +828,7 @@ if day.is_empty()&&!self.account.browser.busy() {
         ui.add_enabled_ui(!busy, |ui| {
             if draft.reply.is_some() || draft.edit.is_some() || draft.file.is_some() {
                 ui.horizontal(|ui| {
-                    if icon(ui, "close", "Отменить", false) {
+                    if icon(ui, "close", crate::lang::t("Cancel", "Отменить"), false) {
                         if draft.edit.is_some() {
                             draft.text.clear();
                         }
@@ -792,7 +837,7 @@ if day.is_empty()&&!self.account.browser.busy() {
                         draft.edit = None;
                     }
                     if draft.edit.is_some() {
-                        ui.label("Изменение сообщения");
+                        ui.label(crate::lang::t("Editing message", "Изменение сообщения"));
                     }
                     if let Some(mid) = draft.reply {
                         let text = self
@@ -802,7 +847,11 @@ if day.is_empty()&&!self.account.browser.busy() {
                             .and_then(|v| v.iter().find(|m| m.id == mid))
                             .map(|m| links::preview(&m.text, &m.entities))
                             .unwrap_or_default();
-                        ui.label(format!("Ответ  ·  {}", snippet(&text, 28)));
+                        ui.label(crate::localized!(
+                            "Reply  ·  {}",
+                            "Ответ  ·  {}",
+                            snippet(&text, 28)
+                        ));
                     }
                     if let Some(f) = &draft.file {
                         ui.label(snippet(
@@ -819,7 +868,12 @@ if day.is_empty()&&!self.account.browser.busy() {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if self.prefs.show_attach
-                            && icon(ui, "plus", "Прикрепить файл", false)
+                            && icon(
+                                ui,
+                                "plus",
+                                crate::lang::t("Attach file", "Прикрепить файл"),
+                                false,
+                            )
                             && draft.edit.is_none()
                             && let Some(path) = rfd::FileDialog::new().pick_file()
                         {
@@ -844,9 +898,9 @@ if day.is_empty()&&!self.account.browser.busy() {
                                         .frame(false)
                                         .font(font(16., false))
                                         .hint_text(if channel {
-                                            "Публикация…"
+                                            crate::lang::t("Post…", "Публикация…")
                                         } else {
-                                            "Сообщение…"
+                                            crate::lang::t("Message…", "Сообщение…")
                                         }),
                                 );
                             });
@@ -876,10 +930,10 @@ if day.is_empty()&&!self.account.browser.busy() {
                         {
                             response.context_menu(|ui| {
                                 for (secs, caption) in [
-                                    (0, "Без звука"),
-                                    (60, "Через минуту"),
-                                    (900, "Через 15 минут"),
-                                    (3600, "Через час"),
+                                    (0, crate::lang::t("Silent", "Без звука")),
+                                    (60, crate::lang::t("In a minute", "Через минуту")),
+                                    (900, crate::lang::t("In 15 minutes", "Через 15 минут")),
+                                    (3600, crate::lang::t("In an hour", "Через час")),
                                 ] {
                                     if ui.button(caption).clicked() {
                                         delayed = Some(secs);
@@ -894,9 +948,10 @@ if day.is_empty()&&!self.account.browser.busy() {
                             || enter
                             || response
                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text(
+                                .on_hover_text(crate::lang::t(
+                                    "Enter to send. Right-click for silent or scheduled delivery.",
                                     "Enter — отправить. Правая кнопка — без звука или позже.",
-                                )
+                                ))
                                 .clicked();
                         if submit {
                             ui.memory_mut(|m| m.request_focus(editor));
@@ -933,7 +988,7 @@ impl Glasem {
             .stroke(Stroke::new(1_f32, white(24)));
         if let Some(text) = &self.account.translation {
             let mut open = true;
-            Window::new("Перевод Telegram")
+            Window::new(crate::lang::t("Telegram translation", "Перевод Telegram"))
                 .frame(frame)
                 .collapsible(false)
                 .open(&mut open)
@@ -942,7 +997,7 @@ impl Glasem {
                     ScrollArea::vertical().max_height(280.).show(ui, |ui| {
                         ui.label(text);
                     });
-                    if ui.button("Скопировать").clicked() {
+                    if ui.button(crate::lang::t("Copy", "Скопировать")).clicked() {
                         ctx.copy_text(text.clone());
                     }
                 });
@@ -953,31 +1008,37 @@ impl Glasem {
         if let Some((id, mid, mut q, mut selected)) = self.account.forward.take() {
             let mut open = true;
             let mut send = None;
-            Window::new("Переслать сообщение")
+            Window::new(crate::lang::t("Forward message", "Переслать сообщение"))
                 .frame(frame)
                 .collapsible(false)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     ui.set_width(314.);
                     if let Some(c) = self.account.chats.iter().find(|c| Some(c.id) == selected) {
-                        ui.label("Получатель");
+                        ui.label(crate::lang::t("Recipient", "Получатель"));
                         ui.strong(&c.name);
                         if !c.username.is_empty() {
                             ui.weak(format!("@{}", c.username));
                         }
                         ui.horizontal(|ui| {
-                            if ui.button("Назад").clicked() {
+                            if ui.button(crate::lang::t("Back", "Назад")).clicked() {
                                 selected = None;
                             }
                             if ui
-                                .add_enabled(self.pending.is_none(), Button::new("Отправить"))
+                                .add_enabled(
+                                    self.pending.is_none(),
+                                    Button::new(crate::lang::t("Send", "Отправить")),
+                                )
                                 .clicked()
                             {
                                 send = Some(c.id);
                             }
                         });
                     } else {
-                        ui.add(TextEdit::singleline(&mut q).hint_text("Найти чат"));
+                        ui.add(
+                            TextEdit::singleline(&mut q)
+                                .hint_text(crate::lang::t("Find chat", "Найти чат")),
+                        );
                         let query = q.to_lowercase();
                         ScrollArea::vertical().max_height(330.).show(ui, |ui| {
                             for c in

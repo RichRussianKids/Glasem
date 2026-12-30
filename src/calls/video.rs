@@ -30,12 +30,18 @@ impl Screen {
                     .corner_radius(12),
             );
         } else {
-            ui.weak("Ожидание видео H.264");
+            ui.weak(crate::lang::t(
+                "Waiting for H.264 video",
+                "Ожидание видео H.264",
+            ));
         }
         if self.failed {
             ui.colored_label(
                 eframe::egui::Color32::LIGHT_RED,
-                "Проверьте доступ к камере в Windows",
+                crate::lang::t(
+                    "Check Windows camera access",
+                    "Проверьте доступ к камере в Windows",
+                ),
             );
         }
         ui.ctx().request_repaint_after(Duration::from_millis(50));
@@ -83,7 +89,7 @@ fn capture(tx: SyncSender<Vec<u8>>, stop: Receiver<()>) -> anyhow::Result<()> {
         RequestedFormatType::Closest(CameraFormat::new_from(640, 480, FrameFormat::YUYV, 30)),
         &[FrameFormat::YUYV, FrameFormat::NV12, FrameFormat::RAWRGB],
     );
-    let mut camera = Camera::new(CameraIndex::Index(0), format)?;
+    let mut camera = Camera::new(CameraIndex::Index(crate::devices::camera()), format)?;
     camera.open_stream()?;
     let mut enc = BaselineH264Encoder::new();
     let mut sent = Instant::now();

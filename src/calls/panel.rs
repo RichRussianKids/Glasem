@@ -17,7 +17,11 @@ impl Glasem {
         if let Some(tx) = &self.account.voice
             && tx.send(cmd).is_err()
         {
-            self.error = "Служба звонков остановлена. Перезапустите Glasem.".into();
+            self.error = crate::lang::t(
+                "Call service stopped. Restart Glasem.",
+                "Служба звонков остановлена. Перезапустите Glasem.",
+            )
+            .into();
         }
     }
     pub fn callable(&self, c: &Chat) -> bool {
@@ -77,7 +81,7 @@ impl Glasem {
                 .and_then(|v| self.account.chats.iter().find(|c| c.id == v.peer).cloned())
         });
         let talking = current.as_ref().is_some_and(|v| v.phase == Phase::Talking);
-        let mut window = Window::new("Голосовой звонок")
+        let mut window = Window::new(crate::lang::t("Voice call", "Голосовой звонок"))
             .id(Id::new(("phone", talking)))
             .order(Order::Foreground)
             .title_bar(false)
@@ -107,52 +111,52 @@ impl Glasem {
                     ui.strong(format!("Telegram · ID {}",v.peer));
                 }
                 if let Some(c)=confirm{
-                    ui.checkbox(&mut self.account.dial_video,"Видеозвонок · камера выключена");
+                    ui.checkbox(&mut self.account.dial_video,crate::lang::t("Video call · Camera off","Видеозвонок · камера выключена"));
                     ui.add_space(7.);
-                    ui.label(RichText::new("После соединения включится микрофон. При прямой связи собеседник может узнать ваш IP-адрес.").size(14.).color(DIM));
+                    ui.label(RichText::new(crate::lang::t("Your mic will turn on when connected. Direct calls may reveal your IP address.","После соединения включится микрофон. При прямой связи собеседник может узнать ваш IP-адрес.")).size(14.).color(DIM));
                     ui.add_space(12.);
                     ui.horizontal(|ui|{
                         ui.add_space(17.);
-                        if action(ui,"Отмена",secondary){self.account.dial=None;}
-                        if action(ui,"Позвонить",green)&&let Some(peer)=c.peer{
+                        if action(ui,crate::lang::t("Cancel","Отмена"),secondary){self.account.dial=None;}
+                        if action(ui,crate::lang::t("Call","Позвонить"),green)&&let Some(peer)=c.peer{
                             self.account.dial=None;
                             self.voice_command(Command::Start(c.id,peer,self.account.dial_video));
                         }
                     });
                 }else if let Some(v)=current{
                     let caption=match v.phase{
-                        Phase::Incoming=>if v.screen.is_some(){"Видеозвонок · камера выключена"}else{"Входящий аудиозвонок"}.into(),
-                        Phase::Dialing=>"Вызов…".into(),
-                        Phase::Ringing=>"Идут гудки…".into(),
-                        Phase::Connecting=>"Соединение…".into(),
+                        Phase::Incoming=>if v.screen.is_some(){crate::lang::t("Video call · Camera off","Видеозвонок · камера выключена")}else{crate::lang::t("Incoming audio call","Входящий аудиозвонок")}.into(),
+                        Phase::Dialing=>crate::lang::t("Calling…","Вызов…").into(),
+                        Phase::Ringing=>crate::lang::t("Ringing…","Идут гудки…").into(),
+                        Phase::Connecting=>crate::lang::t("Connecting…","Соединение…").into(),
                         Phase::Talking=>{
                             let s=v.started.map_or(0,|t|t.elapsed().as_secs());
-                            format!("{} · {:02}:{:02}",if v.muted{"Микрофон выключен"}else{"В разговоре"},s/60,s%60)
+                            format!("{} · {:02}:{:02}",if v.muted{crate::lang::t("Microphone muted","Микрофон выключен")}else{crate::lang::t("In call","В разговоре")},s/60,s%60)
                         }
                     };
                     ui.label(RichText::new(caption).color(MINT));
-                    if v.phase==Phase::Incoming{ui.add_space(6.);ui.label(RichText::new("При ответе включится микрофон. Собеседник может узнать ваш IP-адрес.").size(14.).color(DIM));}
+                    if v.phase==Phase::Incoming{ui.add_space(6.);ui.label(RichText::new(crate::lang::t("Answering enables the mic. Your IP address may be visible to the caller.","При ответе включится микрофон. Собеседник может узнать ваш IP-адрес.")).size(14.).color(DIM));}
                     if let Some(screen)=&v.screen && v.phase==Phase::Talking{
 screen.render(ui,&mut self.account.video_texture);
-if action(ui,if screen.camera{"Выключить камеру"}else{"Включить камеру"},secondary){self.voice_command(Command::Camera(v.id,!screen.camera));}
+if action(ui,if screen.camera{crate::lang::t("Stop camera","Выключить камеру")}else{crate::lang::t("Start camera","Включить камеру")},secondary){self.voice_command(Command::Camera(v.id,!screen.camera));}
 }
 if !v.emoji.is_empty(){
-                        ui.label(RichText::new(v.emoji).size(20.)).on_hover_text("Сравните эти эмодзи с собеседником");
+                        ui.label(RichText::new(v.emoji).size(20.)).on_hover_text(crate::lang::t("Compare these emoji with the other person","Сравните эти эмодзи с собеседником"));
                     }
                     ui.add_space(10.);
                     ui.horizontal(|ui|{
                         ui.add_space(17.);
                         if v.phase==Phase::Incoming{
-                            if action(ui,"Ответить",green){self.voice_command(Command::Accept(v.id));}
+                            if action(ui,crate::lang::t("Reply","Ответить"),green){self.voice_command(Command::Accept(v.id));}
                         }else if v.id!=0{
-                            if action(ui,if v.muted{"Вкл. микро"}else{"Выкл. микро"},secondary){self.voice_command(Command::Mute(v.id,!v.muted));}
+                            if action(ui,if v.muted{crate::lang::t("Unmute mic","Вкл. микро")}else{crate::lang::t("Mute mic","Выкл. микро")},secondary){self.voice_command(Command::Mute(v.id,!v.muted));}
                         }else{ui.add_space(112.);}
-                        if action(ui,if v.phase==Phase::Incoming{"Отклонить"}else{"Завершить"},red){self.voice_command(Command::End(v.id));}
+                        if action(ui,if v.phase==Phase::Incoming{crate::lang::t("Decline","Отклонить")}else{crate::lang::t("End","Завершить")},red){self.voice_command(Command::End(v.id));}
                     });
                     ctx.request_repaint_after(Duration::from_millis(500));
                 }else if let Some((_,notice))=&self.account.call_notice{
                     ui.label(notice);
-                    if ui.button("Закрыть").clicked(){self.account.call_notice=None;}
+                    if ui.button(crate::lang::t("Close","Закрыть")).clicked(){self.account.call_notice=None;}
                     ctx.request_repaint_after(Duration::from_secs(1));
                 }
             });

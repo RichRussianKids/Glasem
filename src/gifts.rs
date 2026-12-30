@@ -28,10 +28,10 @@ fn rarity(r: &t::StarGiftAttributeRarity) -> String {
     use t::StarGiftAttributeRarity::*;
     match r {
         Rarity(v) => format!("{:.1} %", v.permille as f32 / 10.),
-        Uncommon => "Необычный".into(),
-        Rare => "Редкий".into(),
-        Epic => "Эпический".into(),
-        Legendary => "Легендарный".into(),
+        Uncommon => crate::lang::t("Uncommon", "Необычный").into(),
+        Rare => crate::lang::t("Rare", "Редкий").into(),
+        Epic => crate::lang::t("Epic", "Эпический").into(),
+        Legendary => crate::lang::t("Legendary", "Легендарный").into(),
     }
 }
 impl Gift {
@@ -107,7 +107,7 @@ impl Gift {
                     if v.birthday {
                         "С днём рождения".into()
                     } else {
-                        "Подарок".into()
+                        crate::lang::t("Gift", "Подарок").into()
                     }
                 });
                 g.load_doc(&v.sticker);
@@ -117,9 +117,12 @@ impl Gift {
                     .map(|t::StarGiftBackground::Background(b)| {
                         (rgb(b.center_color), rgb(b.edge_color))
                     });
-                g.fact("Стоимость", format!("{} Stars", v.stars));
+                g.fact(
+                    crate::lang::t("Value", "Стоимость"),
+                    format!("{} Stars", v.stars),
+                );
                 if let Some(n) = v.availability_total {
-                    g.fact("Тираж", n);
+                    g.fact(crate::lang::t("Edition", "Тираж"), n);
                 }
             }
             t::StarGift::Unique(v) => {
@@ -132,37 +135,54 @@ impl Gift {
                     .and_then(|p| name(p, users, chats))
                     .or_else(|| v.owner_name.clone())
                 {
-                    g.fact("Владелец", owner);
+                    g.fact(crate::lang::t("Owner", "Владелец"), owner);
                 }
                 for a in &v.attributes {
                     use t::StarGiftAttribute::*;
                     match a {
                         Model(a) => {
                             g.load_doc(&a.document);
-                            g.fact("Модель", format!("{} · {}", a.name, rarity(&a.rarity)));
+                            g.fact(
+                                crate::lang::t("Model", "Модель"),
+                                format!("{} · {}", a.name, rarity(&a.rarity)),
+                            );
                         }
                         Pattern(a) => {
                             let mut pattern = Gift::default();
                             pattern.load_doc(&a.document);
                             g.pattern = pattern.image;
-                            g.fact("Узор", format!("{} · {}", a.name, rarity(&a.rarity)));
+                            g.fact(
+                                crate::lang::t("Pattern", "Узор"),
+                                format!("{} · {}", a.name, rarity(&a.rarity)),
+                            );
                         }
                         Backdrop(a) => {
                             g.colors = Some((rgb(a.center_color), rgb(a.edge_color)));
-                            g.fact("Фон", format!("{} · {}", a.name, rarity(&a.rarity)));
+                            g.fact(
+                                crate::lang::t("Background", "Фон"),
+                                format!("{} · {}", a.name, rarity(&a.rarity)),
+                            );
                         }
                         OriginalDetails(a) => {
-                            g.fact("Первый подарок", date(a.date));
+                            g.fact(crate::lang::t("First gift", "Первый подарок"), date(a.date));
                             g.note = note(a.message.as_ref());
                         }
                     }
                 }
                 g.fact(
-                    "Выпущено",
-                    format!("{} из {}", v.availability_issued, v.availability_total),
+                    crate::lang::t("Issued", "Выпущено"),
+                    crate::localized!(
+                        "{} of {}",
+                        "{} из {}",
+                        v.availability_issued,
+                        v.availability_total
+                    ),
                 );
                 if v.burned {
-                    g.fact("Статус", "Сожжён");
+                    g.fact(
+                        crate::lang::t("Status", "Статус"),
+                        crate::lang::t("Burned", "Сожжён"),
+                    );
                 }
             }
         }
@@ -173,19 +193,28 @@ impl Gift {
         g.hidden = v.unsaved;
         g.pinned = v.pinned_to_top;
         if v.name_hidden {
-            g.fact("Отправитель", "Скрыт");
+            g.fact(
+                crate::lang::t("Sender", "Отправитель"),
+                crate::lang::t("Hidden", "Скрыт"),
+            );
         } else if let Some(person) = v.from_id.as_ref().and_then(|p| name(p, u, c)) {
-            g.fact("Отправитель", person);
+            g.fact(crate::lang::t("Sender", "Отправитель"), person);
         }
-        g.fact("Получен", date(v.date));
+        g.fact(crate::lang::t("Received", "Получен"), date(v.date));
         if v.message.is_some() {
             g.note = note(v.message.as_ref());
         }
         if v.refunded {
-            g.fact("Статус", "Возвращён");
+            g.fact(
+                crate::lang::t("Status", "Статус"),
+                crate::lang::t("Refunded", "Возвращён"),
+            );
         }
         if v.unsaved {
-            g.fact("Видимость", "Скрыт из профиля");
+            g.fact(
+                crate::lang::t("Visibility", "Видимость"),
+                crate::lang::t("Hidden from profile", "Скрыт из профиля"),
+            );
         }
         g
     }
@@ -202,7 +231,7 @@ impl Gift {
         if msg.is_some() {
             g.note = note(msg.as_ref());
         }
-        g.fact("Дата", date(s.date));
+        g.fact(crate::lang::t("Date", "Дата"), date(s.date));
         Some(Box::new(g))
     }
     pub fn caption(&self) -> String {
@@ -393,13 +422,18 @@ impl Gallery {
                 ui.set_max_height(height + 52.);
                 ui.horizontal(|ui| {
                     if self.selected.is_some() && !self.single {
-                        back = icon(ui, "left", "К подаркам", false);
+                        back = icon(
+                            ui,
+                            "left",
+                            crate::lang::t("Back to gifts", "К подаркам"),
+                            false,
+                        );
                     }
                     ui.label(
                         RichText::new(if self.selected.is_some() {
-                            "Подарок"
+                            crate::lang::t("Gift", "Подарок")
                         } else {
-                            "Подарки"
+                            crate::lang::t("Gifts", "Подарки")
                         })
                         .font(font(19., true)),
                     );
@@ -414,15 +448,15 @@ impl Gallery {
                         );
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        close = icon(ui, "close", "Закрыть", false);
+                        close = icon(ui, "close", crate::lang::t("Close", "Закрыть"), false);
                         if !self.single && self.selected.is_some() {
                             if self.selected.is_some_and(|i| i + 1 < self.page.items.len())
-                                && icon(ui, "right", "Следующий", false)
+                                && icon(ui, "right", crate::lang::t("Next", "Следующий"), false)
                             {
                                 self.change(1);
                             }
                             if self.selected.is_some_and(|i| i > 0)
-                                && icon(ui, "left", "Предыдущий", false)
+                                && icon(ui, "left", crate::lang::t("Previous", "Предыдущий"), false)
                             {
                                 self.change(-1);
                             }
@@ -439,12 +473,26 @@ impl Gallery {
                     let mut reload = false;
                     ui.horizontal_wrapped(|ui| {
                         reload |= ui
-                            .selectable_value(&mut self.q.unique, false, "Все")
+                            .selectable_value(
+                                &mut self.q.unique,
+                                false,
+                                crate::lang::t("All", "Все"),
+                            )
                             .changed();
                         reload |= ui
-                            .selectable_value(&mut self.q.unique, true, "Коллекционные")
+                            .selectable_value(
+                                &mut self.q.unique,
+                                true,
+                                crate::lang::t("Collectibles", "Коллекционные"),
+                            )
                             .changed();
-                        if ui.selectable_label(self.q.by_value, "По цене").clicked() {
+                        if ui
+                            .selectable_label(
+                                self.q.by_value,
+                                crate::lang::t("By price", "По цене"),
+                            )
+                            .clicked()
+                        {
                             self.q.by_value = !self.q.by_value;
                             reload = true;
                         }
@@ -458,7 +506,7 @@ impl Gallery {
                                         .selectable_value(
                                             &mut self.q.collection,
                                             None,
-                                            "Все коллекции",
+                                            crate::lang::t("All collections", "Все коллекции"),
                                         )
                                         .changed();
                                     for (id, title) in &self.page.collections {
@@ -529,7 +577,10 @@ impl Gallery {
                             if self.page.items.is_empty() && !self.loading && !self.failed {
                                 ui.vertical_centered(|ui| {
                                     ui.add_space(28.);
-                                    ui.weak("Нет доступных подарков");
+                                    ui.weak(crate::lang::t(
+                                        "No gifts available",
+                                        "Нет доступных подарков",
+                                    ));
                                     ui.add_space(28.);
                                 });
                             }
@@ -542,8 +593,11 @@ impl Gallery {
                             ui.vertical_centered(|ui| ui.spinner());
                         }
                         if self.failed {
-                            ui.label("Telegram не вернул данные подарка.");
-                            if ui.button("Повторить").clicked() {
+                            ui.label(crate::lang::t(
+                                "Telegram returned no gift details.",
+                                "Telegram не вернул данные подарка.",
+                            ));
+                            if ui.button(crate::lang::t("Retry", "Повторить")).clicked() {
                                 self.load(link);
                             }
                         }
@@ -694,9 +748,9 @@ impl Gift {
             ui.colored_label(
                 DIM,
                 if self.number.is_some() {
-                    "Коллекционный подарок"
+                    crate::lang::t("Collectible gift", "Коллекционный подарок")
                 } else {
-                    "Подарок Telegram"
+                    crate::lang::t("Telegram gift", "Подарок Telegram")
                 },
             );
         });
@@ -725,7 +779,9 @@ impl Gift {
             && ui
                 .add_sized(
                     [ui.available_width(), 38.],
-                    Button::new(RichText::new("Копировать ссылку").color(MINT)),
+                    Button::new(
+                        RichText::new(crate::lang::t("Copy link", "Копировать ссылку")).color(MINT),
+                    ),
                 )
                 .clicked()
         {
@@ -750,10 +806,22 @@ impl Gallery {
             number: Some(284 + i as i32),
             colors: Some((rgb(c), rgb(e))),
             facts: vec![
-                ("Модель".into(), "Aurora · 2,5 %".into()),
-                ("Фон".into(), "Twilight · 1,4 %".into()),
-                ("Узор".into(), "Stars · 0,7 %".into()),
-                ("Выпущено".into(), "428 из 1 000".into()),
+                (
+                    crate::lang::t("Model", "Модель").into(),
+                    "Aurora · 2,5 %".into(),
+                ),
+                (
+                    crate::lang::t("Background", "Фон").into(),
+                    "Twilight · 1,4 %".into(),
+                ),
+                (
+                    crate::lang::t("Pattern", "Узор").into(),
+                    "Stars · 0,7 %".into(),
+                ),
+                (
+                    crate::lang::t("Issued", "Выпущено").into(),
+                    "428 из 1 000".into(),
+                ),
             ],
             ..Default::default()
         })

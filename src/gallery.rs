@@ -15,15 +15,25 @@ pub enum Tab {
     Gif,
 }
 pub const PAGE: usize = 12;
-pub const SAVED: [(Tab, &str, &str); 7] = [
-    (Tab::Photos, "photo", "Фотографии"),
-    (Tab::Videos, "video", "Видео"),
-    (Tab::Files, "file", "Файлы"),
-    (Tab::Music, "music", "Аудиофайлы"),
-    (Tab::Links, "link", "Ссылки"),
-    (Tab::Voice, "mic", "Голосовые сообщения"),
-    (Tab::Gif, "gif", "GIF"),
-];
+pub fn saved() -> [(Tab, &'static str, &'static str); 7] {
+    [
+        (Tab::Photos, "photo", crate::lang::t("Photos", "Фотографии")),
+        (Tab::Videos, "video", crate::lang::t("Video", "Видео")),
+        (Tab::Files, "file", crate::lang::t("Files", "Файлы")),
+        (
+            Tab::Music,
+            "music",
+            crate::lang::t("Audio files", "Аудиофайлы"),
+        ),
+        (Tab::Links, "link", crate::lang::t("Links", "Ссылки")),
+        (
+            Tab::Voice,
+            "mic",
+            crate::lang::t("Voice messages", "Голосовые сообщения"),
+        ),
+        (Tab::Gif, "gif", "GIF"),
+    ]
+}
 impl Tab {
     pub fn grid(self) -> bool {
         matches!(self, Self::Media | Self::Photos | Self::Videos)
@@ -60,12 +70,12 @@ pub async fn counts(client: &Client) -> Counts {
             peer: InputPeer::PeerSelf,
             saved_peer_id: None,
             top_msg_id: None,
-            filters: SAVED.iter().map(|(tab, ..)| tab.filter()).collect(),
+            filters: saved().iter().map(|(tab, ..)| tab.filter()).collect(),
         })
         .await
     {
         for SearchCounter::Counter(row) in rows {
-            if let Some(i) = SAVED.iter().position(|(t, ..)| {
+            if let Some(i) = saved().iter().position(|(t, ..)| {
                 std::mem::discriminant(&t.filter()) == std::mem::discriminant(&row.filter)
             }) {
                 result.values[i] = Some(row.count);
@@ -248,7 +258,7 @@ pub async fn load(
                         };
                     }
                     if name.is_empty() {
-                        name = "Голосовое сообщение".into();
+                        name = crate::lang::t("Voice message", "Голосовое сообщение").into();
                     }
                     if let Some(t) = d.duration() {
                         let n = t as u64;
@@ -297,11 +307,11 @@ pub async fn load(
         }
         if text.trim().is_empty() {
             text = if photo {
-                "Фото"
+                crate::lang::t("Photo", "Фото")
             } else if video {
-                "Видео"
+                crate::lang::t("Video", "Видео")
             } else {
-                "Вложение"
+                crate::lang::t("Attachment", "Вложение")
             }
             .to_owned();
         }
@@ -327,8 +337,12 @@ pub async fn load(
 
 pub fn filesize(n: usize) -> String {
     let mut size = n as f64;
-    let mut unit = "Б";
-    for u in ["КБ", "МБ", "ГБ"] {
+    let mut unit = crate::lang::t("B", "Б");
+    for u in [
+        crate::lang::t("KB", "КБ"),
+        crate::lang::t("MB", "МБ"),
+        crate::lang::t("GB", "ГБ"),
+    ] {
         if size < 1024. {
             break;
         }
@@ -448,15 +462,27 @@ pub fn track(data: Vec<u8>) -> anyhow::Result<Track> {
     while !page.is_empty() {
         anyhow::ensure!(
             page.starts_with(b"OggS") && page.len() >= 27,
-            "Неверная запись"
+            crate::lang::t("Invalid recording", "Неверная запись")
         );
         let n = page[26] as usize;
-        anyhow::ensure!(page.len() >= 27 + n, "Неполная запись");
+        anyhow::ensure!(
+            page.len() >= 27 + n,
+            crate::lang::t("Incomplete recording", "Неполная запись")
+        );
         let sizes = &page[27..27 + n];
         count += sizes.iter().filter(|v| **v != 255).count();
-        anyhow::ensure!(count <= 6000, "Слишком длинное голосовое сообщение");
+        anyhow::ensure!(
+            count <= 6000,
+            crate::lang::t(
+                "Voice message too long",
+                "Слишком длинное голосовое сообщение"
+            )
+        );
         let length = 27 + n + sizes.iter().map(|n| *n as usize).sum::<usize>();
-        anyhow::ensure!(page.len() >= length, "Неполная запись");
+        anyhow::ensure!(
+            page.len() >= length,
+            crate::lang::t("Incomplete recording", "Неполная запись")
+        );
         page = &page[length..];
     }
     let (samples, _) = crangram_voip::audio::decode_voice_note(&data)?;
@@ -465,7 +491,15 @@ pub fn track(data: Vec<u8>) -> anyhow::Result<Track> {
 impl Player {
     pub fn new(id: i64, mid: i32, data: Track, title: String) -> anyhow::Result<Self> {
         use rodio::Source;
-        let stream = rodio::OutputStreamBuilder::open_default_stream()?;
+        let stream = rodio::OutputStreamBuilder::from_device(
+            crate::devices::device(false).ok_or_else(|| {
+                anyhow::anyhow!(crate::lang::t(
+                    "Speakers unavailable",
+                    "Динамики недоступны"
+                ))
+            })?,
+        )?
+        .open_stream()?;
         let sink = rodio::Sink::connect_new(stream.mixer());
         let duration = match data {
             Track::Music(bytes) => {

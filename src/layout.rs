@@ -38,27 +38,43 @@ impl Glasem {
                 ),
                 |ui| {
                     self.identity(ui, false);
+                    if message_menu::row(ui, "user", lang::t("Accounts", "Аккаунты")).clicked()
+                    {
+                        self.open_settings(9);
+                        ui.close();
+                    }
                     ui.separator();
                     let count = self.account.chats.iter().filter(|c| c.archived).count();
-                    if message_menu::row(ui, "save", "Избранное").clicked() {
+                    if message_menu::row(ui, "save", crate::lang::t("Saved Messages", "Избранное"))
+                        .clicked()
+                    {
                         if let Some(chat) = self.account.chats.iter().find(|c| c.own_dialog) {
                             self.select(chat.id);
                         } else {
-                            self.error = "Избранное пока не загружено".into();
+                            self.error = crate::lang::t(
+                                "Saved Messages has not loaded yet",
+                                "Избранное пока не загружено",
+                            )
+                            .into();
                         }
                         ui.close();
                     }
-                    if message_menu::row(ui, "archive", &format!("Архив   ·   {count}")).clicked()
+                    if message_menu::row(
+                        ui,
+                        "archive",
+                        &crate::localized!("Archived chats   ·   {count}", "Архив   ·   {count}"),
+                    )
+                    .clicked()
                     {
                         self.account.filter = 5;
                         self.account.query.clear();
                         ui.close();
                     }
                     for (n, kind, title) in [
-                        (4, "user", "Контакты"),
-                        (5, "phone", "Звонки"),
-                        (6, "folder", "Папки чатов"),
-                        (3, "settings", "Настройки"),
+                        (4, "user", crate::lang::t("Contacts", "Контакты")),
+                        (5, "phone", crate::lang::t("Calls", "Звонки")),
+                        (6, "folder", crate::lang::t("Chat folders", "Папки чатов")),
+                        (3, "settings", crate::lang::t("Settings", "Настройки")),
                         (1, "ghost", "AyuGram"),
                     ] {
                         if message_menu::row(ui, kind, title).clicked() {
@@ -67,7 +83,11 @@ impl Glasem {
                         }
                     }
                     ui.separator();
-                    let ghost = message_menu::row(ui, "ghost", "Режим призрака");
+                    let ghost = message_menu::row(
+                        ui,
+                        "ghost",
+                        crate::lang::t("Ghost mode", "Режим призрака"),
+                    );
                     if ghost.clicked() {
                         self.prefs.ghost = !self.prefs.ghost;
                         self.save_prefs();
@@ -85,17 +105,28 @@ impl Glasem {
                         Color32::from_rgb(74, (85. + t * 114.) as u8, (102. + t * 68.) as u8),
                     );
                     p.circle_filled(c + vec2(-7.5 + 15. * t, 0.), 7., Color32::WHITE);
-                    message_menu::sub(ui, "more", "Ещё", |ui| {
-                        if ui.button("Оформление").clicked() {
+                    message_menu::sub(ui, "more", crate::lang::t("More", "Ещё"), |ui| {
+                        if ui
+                            .button(crate::lang::t("Appearance", "Оформление"))
+                            .clicked()
+                        {
                             self.open_settings(0);
                             ui.close();
                         }
-                        if ui.button("Аккаунт и обновления").clicked() {
+                        if ui
+                            .button(crate::lang::t(
+                                "Account and updates",
+                                "Аккаунт и обновления",
+                            ))
+                            .clicked()
+                        {
                             self.open_settings(2);
                             ui.close();
                         }
                         if self.account.stage == Stage::Chats
-                            && ui.button("Обновить чаты").clicked()
+                            && ui
+                                .button(crate::lang::t("Refresh chats", "Обновить чаты"))
+                                .clicked()
                         {
                             self.refresh();
                             ui.close();
@@ -114,12 +145,12 @@ impl Glasem {
     }
     fn folders(&mut self, ui: &mut Ui, across: bool) {
         let builtins = [
-            (0, "Все"),
-            (1, "Личные"),
-            (2, "Новые"),
-            (3, "Группы"),
-            (4, "Каналы"),
-            (5, "Архив"),
+            (0, crate::lang::t("All", "Все")),
+            (1, crate::lang::t("Private", "Личные")),
+            (2, crate::lang::t("Unread", "Новые")),
+            (3, crate::lang::t("Groups", "Группы")),
+            (4, crate::lang::t("Channels", "Каналы")),
+            (5, crate::lang::t("Archive", "Архив")),
         ];
         let choices = builtins[usize::from(self.prefs.hide_all)..1]
             .iter()

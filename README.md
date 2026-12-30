@@ -1,10 +1,18 @@
-# Glasem Rust · 0.6.0-beta.13
+# Glasem Rust · 0.6.0-beta.14
 
 Экспериментальный клиент Telegram для Windows x64 на Rust. Интерфейс и переписка работают в одном окне. WebView, Qt и отдельный AyuGram для запуска не нужны. Это независимый проект, часть функций AyuGram ещё предстоит перенести.
 
-[Установщик и портативная версия для Windows x64](https://github.com/RichRussianKids/Glasem/releases/tag/v0.6.0-beta.13)
+[Установщик и портативная версия для Windows x64](https://github.com/RichRussianKids/Glasem/releases/tag/v0.6.0-beta.14)
 
 ПКМ на чате открывает действия с диалогом. Отдельное окно показывает до 60 последних сообщений для чтения. В оформлении настраиваются цвет и непрозрачность акцента. Ползунок размытия включает Air на живом фоне.
+
+## Beta 14
+
+- **Settings → Language** switches between English and Russian. English is the default.
+- **Menu → Accounts → Add account** opens another QR login. Each account has its own window, protected session, settings and local history. Open an existing entry to focus its window. Glasem has no fixed account count. Telegram limits and the available memory on the PC still apply.
+- **Settings → Notifications** controls private chats, groups, channels, sound and message previews for this profile. Right-click a conversation to mute or unmute it in Telegram. Windows notifications require a running account window and may be suppressed by Windows. Previews are off by default.
+- **Settings → Sound and camera** selects the microphone, speaker and camera for the next call. The speaker also applies to the next in-app audio track.
+- **Settings → Appearance** controls Air and system Acrylic. The backdrop starts after session restoration and uses a separate window clipped to the panels.
 
 ## Запуск
 

@@ -116,7 +116,10 @@ pub fn file(
     }
     let p = ui.painter_at(r);
     let at = r.min + vec2(77., 0.);
-    let name = m.filename.as_deref().unwrap_or("Файл");
+    let name = m
+        .filename
+        .as_deref()
+        .unwrap_or(crate::lang::t("File", "Файл"));
     let mut job = text::LayoutJob::simple_singleline(name.into(), font(15., true), INK);
     job.wrap = epaint::text::TextWrapping::truncate_at_width((r.width() - 82.).max(40.));
     let g = ui.fonts_mut(|f| f.layout_job(job));
@@ -134,7 +137,7 @@ pub fn file(
         &p,
         at + vec2(0., 56.),
         Align2::LEFT_CENTER,
-        "Сохранить как…",
+        crate::lang::t("Save as…", "Сохранить как…"),
         13.,
         true,
         MINT,

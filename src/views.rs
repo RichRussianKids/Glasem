@@ -53,7 +53,7 @@ impl Glasem {
                     ui.painter(),
                     b.center(),
                     Align2::CENTER_CENTER,
-                    "ДЕМО",
+                    crate::lang::t("DEMO", "ДЕМО"),
                     11.,
                     true,
                     MINT,
@@ -80,17 +80,27 @@ impl Glasem {
                 max();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icon(ui, "close", "Закрыть", false) {
+                if icon(ui, "close", crate::lang::t("Close", "Закрыть"), false) {
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
-                if icon(ui, "max", "Развернуть или восстановить", false) {
+                if icon(
+                    ui,
+                    "max",
+                    crate::lang::t("Maximize or restore", "Развернуть или восстановить"),
+                    false,
+                ) {
                     max();
                 }
-                if icon(ui, "min", "Свернуть", false) {
+                if icon(ui, "min", crate::lang::t("Minimize", "Свернуть"), false) {
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
                 }
                 ui.add_space(8.);
-                if icon(ui, "settings", "Настройки", self.settings) {
+                if icon(
+                    ui,
+                    "settings",
+                    crate::lang::t("Settings", "Настройки"),
+                    self.settings,
+                ) {
                     if self.settings {
                         self.settings = false;
                     } else {
@@ -101,7 +111,10 @@ impl Glasem {
                 if icon(
                     ui,
                     "ghost",
-                    "Режим призрака · без отметок о прочтении",
+                    crate::lang::t(
+                        "Ghost mode · No read receipts",
+                        "Режим призрака · без отметок о прочтении",
+                    ),
                     self.prefs.ghost,
                 ) {
                     self.prefs.ghost = !self.prefs.ghost;
@@ -118,7 +131,7 @@ impl Glasem {
             let unit = (232. * px / (size + 8) as f32).floor().max(1.) / px;
             ui.vertical_centered(|ui| {
                 ui.add_space(((ui.available_height() - 400.) / 2.).max(4.));
-                ui.heading("Войти в Glasem");
+                ui.heading(crate::lang::t("Sign in to Glasem", "Войти в Glasem"));
                 ui.add_space(16.);
                 let (rect, _) =
                     ui.allocate_exact_size(Vec2::splat(unit * (size + 8) as f32), Sense::hover());
@@ -141,18 +154,30 @@ impl Glasem {
                     ui.painter().text(
                         rect.center(),
                         Align2::CENTER_CENTER,
-                        "Обновляю код…",
+                        crate::lang::t("Refreshing code…", "Обновляю код…"),
                         font(15., false),
                         DEEP,
                     );
                 }
                 ui.add_space(14.);
-                ui.label("Telegram на телефоне → Настройки → Устройства");
-                ui.label("Нажмите «Подключить устройство» и отсканируйте код.");
+                ui.label(crate::lang::t(
+                    "Telegram on your phone → Settings → Devices",
+                    "Telegram на телефоне → Настройки → Устройства",
+                ));
+                ui.label(crate::lang::t(
+                    "Tap Link Desktop Device and scan this code.",
+                    "Нажмите «Подключить устройство» и отсканируйте код.",
+                ));
             });
             ui.vertical_centered(|ui| {
                 if ui
-                    .add_enabled(!busy, Button::new("Войти по номеру телефона"))
+                    .add_enabled(
+                        !busy,
+                        Button::new(crate::lang::t(
+                            "Log in by phone",
+                            "Войти по номеру телефона",
+                        )),
+                    )
                     .clicked()
                 {
                     self.request(Request::CancelQr);
@@ -175,9 +200,9 @@ impl Glasem {
                         ui.add_space(3.);
                         let a = &mut self.account;
                         let title = match a.stage {
-                            Stage::Code => "Код из Telegram",
-                            Stage::Password => "Облачный пароль",
-                            _ => "Войти в Glasem",
+                            Stage::Code => crate::lang::t("Telegram code", "Код из Telegram"),
+                            Stage::Password => crate::lang::t("Cloud password", "Облачный пароль"),
+                            _ => crate::lang::t("Sign in to Glasem", "Войти в Glasem"),
                         };
                         ui.label(RichText::new(title).font(font(27., true)));
                         ui.add_space(7.);
@@ -186,26 +211,55 @@ impl Glasem {
                             Stage::Restore => {
                                 if busy {
                                     ui.spinner();
-                                    ui.label("Подключаемся к Telegram…");
-                                } else if action(ui, "Повторить подключение", true)
-                                {
+                                    ui.label(crate::lang::t(
+                                        "Connecting to Telegram…",
+                                        "Подключаемся к Telegram…",
+                                    ));
+                                } else if action(
+                                    ui,
+                                    crate::lang::t("Reconnect", "Повторить подключение"),
+                                    true,
+                                ) {
                                     self.request(Request::Restore);
                                 }
-                                if !busy && ui.button("Открыть демо").clicked() {
+                                if !busy
+                                    && ui
+                                        .button(crate::lang::t("Open demo", "Открыть демо"))
+                                        .clicked()
+                                {
                                     self.demo();
                                 }
                                 return;
                             }
                             Stage::Login => {
-                                submit = field(ui, &mut a.phone, "Телефон с кодом страны", false);
+                                submit = field(
+                                    ui,
+                                    &mut a.phone,
+                                    crate::lang::t(
+                                        "Phone with country code",
+                                        "Телефон с кодом страны",
+                                    ),
+                                    false,
+                                );
                             }
                             Stage::Code => {
-                                ui.label("Введите полученный код подтверждения");
-                                submit = field(ui, &mut a.code, "Код", true);
+                                ui.label(crate::lang::t(
+                                    "Enter the confirmation code",
+                                    "Введите полученный код подтверждения",
+                                ));
+                                submit =
+                                    field(ui, &mut a.code, crate::lang::t("Code", "Код"), true);
                             }
                             Stage::Password => {
-                                submit =
-                                    field(ui, &mut a.password, "Пароль двухэтапной проверки", true);
+                                submit = field(
+                                    ui,
+                                    &mut a.password,
+                                    crate::lang::t(
+                                        "Two-step verification password",
+                                        "Пароль двухэтапной проверки",
+                                    ),
+                                    true,
+                                );
                             }
                             _ => {}
                         }
@@ -214,11 +268,11 @@ impl Glasem {
                         let click = action(
                             ui,
                             if busy {
-                                "Подключение…"
+                                crate::lang::t("Connecting…", "Подключение…")
                             } else if login {
-                                "Получить код"
+                                crate::lang::t("Get code", "Получить код")
                             } else {
-                                "Войти"
+                                crate::lang::t("Sign in", "Войти")
                             },
                             !busy,
                         );
@@ -234,7 +288,14 @@ impl Glasem {
                         }
                         ui.add_space(5.);
                         if ui
-                            .add_enabled(!busy, Button::new("Войти по QR-коду").frame(false))
+                            .add_enabled(
+                                !busy,
+                                Button::new(crate::lang::t(
+                                    "Log in by QR code",
+                                    "Войти по QR-коду",
+                                ))
+                                .frame(false),
+                            )
                             .clicked()
                         {
                             self.account = Account::default();
@@ -247,7 +308,7 @@ impl Glasem {
     pub fn preferences(&mut self, ctx: &Context) {
         let mut open = true;
         let mut save = false;
-        Window::new("Настройки Glasem")
+        Window::new(crate::lang::t("Glasem settings","Настройки Glasem"))
             .id(Id::new(("preferences",self.tab)))
             .vscroll(true)
             .open(&mut open)
@@ -272,26 +333,26 @@ impl Glasem {
                 if self.tab>=3{self.settings_section(ui,&mut save);}
                 else if self.tab==0 {
                     Grid::new("layouts").num_columns(3).spacing([6.,5.]).show(ui,|ui|{
-                        for (i,(mode,name)) in LayoutMode::ALL.into_iter().enumerate(){
+                        for (i,(mode,name)) in LayoutMode::all().into_iter().enumerate(){
                             if ui.add_sized([110.,30.],Button::new(name).selected(mode==self.prefs.layout)).clicked(){
                                 self.prefs.layout=mode;save=true;
                             }
                             if i%3==2{ui.end_row();}
                         }
                     });
-                    save|=ui.add(Slider::new(&mut self.prefs.zoom,70..=130).step_by(5.).suffix("%").text("Масштаб")).changed();
-                    save|=ui.add(Slider::new(&mut self.prefs.curve,0..=40).suffix(" px").text("Углы панелей")).changed();
-                    save|=ui.add(Slider::new(&mut self.prefs.message_radius,0..=22).text("Углы сообщений")).changed();
-                    save|=ui.add(Slider::new(&mut self.prefs.avatar_radius,0..=22).text("Углы аватаров")).changed();
-                    save|=ui.checkbox(&mut self.prefs.frost,"Размытие").changed();
-                    if !self.prefs.wallpaper{if ui.checkbox(&mut self.prefs.system_acrylic,"Системный Acrylic").changed(){self.prefs.frost=true;save=true;}ui.weak("Сменить режим стекла  ·  Ctrl + Shift + B");}
+                    save|=ui.add(Slider::new(&mut self.prefs.zoom,70..=130).step_by(5.).suffix("%").text(crate::lang::t("Scale","Масштаб"))).changed();
+                    save|=ui.add(Slider::new(&mut self.prefs.curve,0..=40).suffix(" px").text(crate::lang::t("Panel corners","Углы панелей"))).changed();
+                    save|=ui.add(Slider::new(&mut self.prefs.message_radius,0..=22).text(crate::lang::t("Message corners","Углы сообщений"))).changed();
+                    save|=ui.add(Slider::new(&mut self.prefs.avatar_radius,0..=22).text(crate::lang::t("Avatar corners","Углы аватаров"))).changed();
+                    save|=ui.checkbox(&mut self.prefs.frost,crate::lang::t("Blur","Размытие")).changed();
+                    if !self.prefs.wallpaper{if ui.checkbox(&mut self.prefs.system_acrylic,crate::lang::t("System Acrylic","Системный Acrylic")).changed(){self.prefs.frost=true;save=true;}ui.weak(crate::lang::t("Switch glass mode  ·  Ctrl + Shift + B","Сменить режим стекла  ·  Ctrl + Shift + B"));}
                     ui.horizontal(|ui|{
-                        save|=ui.selectable_value(&mut self.prefs.wallpaper,false,"Живой фон").changed();
-                        save|=ui.selectable_value(&mut self.prefs.wallpaper,true,"Статичные обои").changed();
+                        save|=ui.selectable_value(&mut self.prefs.wallpaper,false,crate::lang::t("Live background","Живой фон")).changed();
+                        save|=ui.selectable_value(&mut self.prefs.wallpaper,true,crate::lang::t("Static wallpaper","Статичные обои")).changed();
                     });
-                    if !self.prefs.wallpaper&&self.prefs.frost&&!self.acrylic{ui.small("Windows не включила размытие. Проверьте эффекты прозрачности.");}
-                    ui.horizontal(|ui|{save|=ui.color_edit_button_srgb(&mut self.prefs.accent_rgb).changed();save|=ui.add(Slider::new(&mut self.prefs.accent_alpha,0..=100).suffix("%").text("Непрозрачность акцента")).changed();});if ui.add(Slider::new(&mut self.prefs.blur,1..=48).suffix(" px").text("Сила размытия")).changed(){self.prefs.frost=true;self.prefs.system_acrylic=false;save=true;}
-if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.system_acrylic{"Acrylic · переместите ползунок для перехода в Air"}else{"Air недоступен. Windows использует фиксированный радиус."});}
+                    if !self.prefs.wallpaper&&self.prefs.frost&&!self.acrylic{ui.small(crate::lang::t("Check transparency effects in Windows settings.","Windows не включила размытие. Проверьте эффекты прозрачности."));}
+                    ui.horizontal(|ui|{save|=ui.color_edit_button_srgb(&mut self.prefs.accent_rgb).changed();save|=ui.add(Slider::new(&mut self.prefs.accent_alpha,0..=100).suffix("%").text(crate::lang::t("Accent opacity","Непрозрачность акцента"))).changed();});if ui.add(Slider::new(&mut self.prefs.blur,1..=48).suffix(" px").text(crate::lang::t("Blur strength","Сила размытия"))).changed(){self.prefs.frost=true;self.prefs.system_acrylic=false;save=true;}
+if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.system_acrylic{crate::lang::t("Acrylic · Move the slider to switch to Air","Acrylic · переместите ползунок для перехода в Air")}else{crate::lang::t("Air unavailable. Windows uses a fixed radius.","Air недоступен. Windows использует фиксированный радиус.")});}
                     ui.horizontal(|ui|{
                         save|=ui.color_edit_button_srgb(&mut self.prefs.color).changed();
                         save|=ui.add(Slider::new(&mut self.prefs.tint,0..=80).suffix("%").text("Tint")).changed();
@@ -300,19 +361,19 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                         .add(
                             Slider::new(&mut self.prefs.opacity, 12..=100)
                                 .suffix(" %")
-                                .text("Затемнение стекла"),
+                                .text(crate::lang::t("Glass shading","Затемнение стекла")),
                         )
                         .changed();
                 save |= ui
-                    .add(Slider::new(&mut self.prefs.size, 13.0..=23.0).text("Текст сообщений"))
+                    .add(Slider::new(&mut self.prefs.size, 13.0..=23.0).text(crate::lang::t("Message text","Текст сообщений")))
                     .changed();
                 ui.separator();
                 self.emoji.apple.settings(ui);
-                ui.strong("Всплывающие меню");
-                ui.horizontal(|ui|{save|=ui.color_edit_button_srgb(&mut self.prefs.menu_color).changed();ui.label("Цвет тонировки");});
-                save|=ui.add(Slider::new(&mut self.prefs.menu_alpha,70..=255).text("Плотность")).changed();
-                save|=ui.add(Slider::new(&mut self.prefs.menu_blur,0..=32).text("Размытие").suffix(" px")).changed();
-                if ui.button("Сбросить оформление").clicked(){
+                ui.strong(crate::lang::t("Pop-up menus","Всплывающие меню"));
+                ui.horizontal(|ui|{save|=ui.color_edit_button_srgb(&mut self.prefs.menu_color).changed();ui.label(crate::lang::t("Tint color","Цвет тонировки"));});
+                save|=ui.add(Slider::new(&mut self.prefs.menu_alpha,70..=255).text(crate::lang::t("Opacity","Плотность"))).changed();
+                save|=ui.add(Slider::new(&mut self.prefs.menu_blur,0..=32).text(crate::lang::t("Blur","Размытие")).suffix(" px")).changed();
+                if ui.button(crate::lang::t("Reset appearance","Сбросить оформление")).clicked(){
                     let p=&mut self.prefs;
                     let d=Settings::default();
                     p.accent_rgb=d.accent_rgb;p.accent_alpha=d.accent_alpha;p.menu_alpha=d.menu_alpha;p.menu_color=d.menu_color;p.menu_blur=d.menu_blur;
@@ -322,32 +383,32 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                 }
                 }else if self.tab==1 {
                 save |= ui
-                    .checkbox(&mut self.prefs.ghost, "Режим призрака")
+                    .checkbox(&mut self.prefs.ghost, crate::lang::t("Ghost mode","Режим призрака"))
                     .changed();
-                if ui.checkbox(&mut self.prefs.offline,"Запрашивать статус «не в сети» при включении").changed(){
+                if ui.checkbox(&mut self.prefs.offline,crate::lang::t("Request offline status when enabled","Запрашивать статус «не в сети» при включении")).changed(){
                     if self.prefs.offline&&self.prefs.ghost&&self.account.stage==Stage::Chats{let _=self.link.tx.send(Request::Offline);}
                     save=true;
                 }
-                save|=ui.checkbox(&mut self.prefs.mark_after_send,"Отмечать прочитанным после отправки даже в режиме призрака").changed();
+                save|=ui.checkbox(&mut self.prefs.mark_after_send,crate::lang::t("Mark as read after sending, even in ghost mode","Отмечать прочитанным после отправки даже в режиме призрака")).changed();
                 ui.label(
                     RichText::new(
-                        "Не отмечать чаты прочитанными. Статус «в сети» может быть виден.",
+                        crate::lang::t("Keep chats unread. You may still appear online.","Не отмечать чаты прочитанными. Статус «в сети» может быть виден."),
                     )
                     .color(DIM)
                     .size(13.),
                 );
-                ui.strong("Личные звонки · бета");
-                if ui.checkbox(&mut self.prefs.incoming_calls,"Принимать личные звонки в Glasem").changed(){
+                ui.strong(crate::lang::t("Private calls · beta","Личные звонки · бета"));
+                if ui.checkbox(&mut self.prefs.incoming_calls,crate::lang::t("Receive private calls in Glasem","Принимать личные звонки в Glasem")).changed(){
                     self.voice_command(crate::calls::Command::Incoming(self.prefs.incoming_calls));
                     save=true;
                 }
-                ui.small("Только при запущенном Glasem. При прямом соединении собеседник может узнать ваш IP-адрес. Камера включается вручную.");
-                ui.strong("История сообщений");
-                save|=ui.checkbox(&mut self.prefs.dim_deleted,"Приглушать удалённые сообщения").changed();
-                save|=ui.checkbox(&mut self.prefs.save_bots,"Сохранять историю и для ботов").changed();
-                let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,"Сохранять удалённый текст").changed();
-                changed |= ui.checkbox(&mut self.prefs.keep_edits,"Хранить предыдущие версии текста").changed();
-                ui.small("До 1000 сообщений на этом ПК. Отключение очищает соответствующую историю. Для просмотра правок нажмите правой кнопкой на сообщение.");
+                ui.small(crate::lang::t("While Glasem is running. Direct connections may reveal your IP address. Enable the camera manually.","Только при запущенном Glasem. При прямом соединении собеседник может узнать ваш IP-адрес. Камера включается вручную."));
+                ui.strong(crate::lang::t("Message history","История сообщений"));
+                save|=ui.checkbox(&mut self.prefs.dim_deleted,crate::lang::t("Dim deleted messages","Приглушать удалённые сообщения")).changed();
+                save|=ui.checkbox(&mut self.prefs.save_bots,crate::lang::t("Also save history for bots","Сохранять историю и для ботов")).changed();
+                let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,crate::lang::t("Keep deleted text","Сохранять удалённый текст")).changed();
+                changed |= ui.checkbox(&mut self.prefs.keep_edits,crate::lang::t("Keep earlier text versions","Хранить предыдущие версии текста")).changed();
+                ui.small(crate::lang::t("Up to 1,000 messages on this PC. Turning an option off clears its history. Right-click a message to view edits.","До 1000 сообщений на этом ПК. Отключение очищает соответствующую историю. Для просмотра правок нажмите правой кнопкой на сообщение."));
                 if changed {
                     self.account.archive.apply(&self.prefs);
                     for (&chat,rows) in &mut self.account.messages {
@@ -360,12 +421,12 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                     if let Err(e)=self.account.archive.flush(){self.error=e.to_string();}
                     save=true;
                 }
-                ui.label("Отправлять без звука");
+                ui.label(crate::lang::t("Send silently","Отправлять без звука"));
                 ui.horizontal(|ui| {
                     for (mode, title) in [
-                        (Silent::Never, "Никогда"),
-                        (Silent::InGhostMode, "В режиме призрака"),
-                        (Silent::Always, "Всегда"),
+                        (Silent::Never, crate::lang::t("Never","Никогда")),
+                        (Silent::InGhostMode, crate::lang::t("In ghost mode","В режиме призрака")),
+                        (Silent::Always, crate::lang::t("Always","Всегда")),
                     ] {
                         save |= ui
                             .selectable_value(&mut self.prefs.silent, mode, title)
@@ -373,15 +434,15 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                     }
                 });
                 save |= ui
-                    .checkbox(&mut self.prefs.streamer, "Скрыть превью в списке чатов")
+                    .checkbox(&mut self.prefs.streamer, crate::lang::t("Hide chat previews","Скрыть превью в списке чатов"))
                     .changed();
-                ui.label("Фильтр входящих · регулярное выражение");
+                ui.label(crate::lang::t("Incoming filter · Regular expression","Фильтр входящих · регулярное выражение"));
                 if ui
                     .add(
                         TextEdit::singleline(&mut self.prefs.pattern)
                             .char_limit(256)
                             .desired_width(340.)
-                            .hint_text("Например, реклама|акция"),
+                            .hint_text(crate::lang::t("Example, promo.*","Например, реклама|акция")),
                     )
                     .changed()
                 {
@@ -389,38 +450,38 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                     save = true;
                 }
                 if !self.prefs.pattern.is_empty() && self.pattern.is_none() {
-                    ui.colored_label(Color32::LIGHT_RED, "Проверьте выражение. Фильтр выключен.");
+                    ui.colored_label(Color32::LIGHT_RED, crate::lang::t("Check your expression. Filter disabled.","Проверьте выражение. Фильтр выключен."));
                 }
                 save |= ui
-                    .checkbox(&mut self.prefs.reversed, "Показывать только совпадения")
+                    .checkbox(&mut self.prefs.reversed, crate::lang::t("Only show matches","Показывать только совпадения"))
                     .changed();
                 ui.separator();
-                ui.separator();ui.strong("Чаты и сообщения");
-                save|=ui.checkbox(&mut self.prefs.show_id,"Показывать ID собеседника").changed();
-                save|=ui.checkbox(&mut self.prefs.seconds,"Секунды во времени сообщений").changed();
+                ui.separator();ui.strong(crate::lang::t("Chats and messages","Чаты и сообщения"));
+                save|=ui.checkbox(&mut self.prefs.show_id,crate::lang::t("Show peer ID","Показывать ID собеседника")).changed();
+                save|=ui.checkbox(&mut self.prefs.seconds,crate::lang::t("Show seconds in timestamps","Секунды во времени сообщений")).changed();
                 ui.horizontal(|ui|{
-                    ui.label("Метка правки");
-                    save|=ui.add(TextEdit::singleline(&mut self.prefs.edit_label).char_limit(10).desired_width(112.).hint_text("Скрыта")).changed();
-                    if ui.small_button("Сбросить").clicked(){self.prefs.edit_label=Settings::default().edit_label;save=true;}
+                    ui.label(crate::lang::t("Edit label","Метка правки"));
+                    save|=ui.add(TextEdit::singleline(&mut self.prefs.edit_label).char_limit(10).desired_width(112.).hint_text(crate::lang::t("Hidden","Скрыта"))).changed();
+                    if ui.small_button(crate::lang::t("Reset","Сбросить")).clicked(){self.prefs.edit_label=Settings::default().edit_label;save=true;}
                 });
-                save|=ui.checkbox(&mut self.prefs.filter_zalgo,"Убирать нагромождения знаков (Zalgo)").changed();
+                save|=ui.checkbox(&mut self.prefs.filter_zalgo,crate::lang::t("Remove stacked marks (Zalgo)","Убирать нагромождения знаков (Zalgo)")).changed();
                 ui.horizontal_wrapped(|ui|{
-                    ui.label("Реакции");
-                    save|=ui.checkbox(&mut self.prefs.private_reactions,"Личные").changed();
-                    save|=ui.checkbox(&mut self.prefs.group_reactions,"Группы").changed();
-                    save|=ui.checkbox(&mut self.prefs.channel_reactions,"Каналы").changed();
+                    ui.label(crate::lang::t("Reactions","Реакции"));
+                    save|=ui.checkbox(&mut self.prefs.private_reactions,crate::lang::t("Private","Личные")).changed();
+                    save|=ui.checkbox(&mut self.prefs.group_reactions,crate::lang::t("Groups","Группы")).changed();
+                    save|=ui.checkbox(&mut self.prefs.channel_reactions,crate::lang::t("Channels","Каналы")).changed();
                 });
-                save|=ui.checkbox(&mut self.prefs.show_attach,"Кнопка вложений").changed();
-                if ui.checkbox(&mut self.prefs.hide_all,"Скрыть папку «Все»").changed(){
+                save|=ui.checkbox(&mut self.prefs.show_attach,crate::lang::t("Attachment button","Кнопка вложений")).changed();
+                if ui.checkbox(&mut self.prefs.hide_all,crate::lang::t("Hide All folder","Скрыть папку «Все»")).changed(){
                     if self.prefs.hide_all&&self.account.filter==0 {self.account.filter=1;}
                     save=true;
                 }
-                save|=ui.checkbox(&mut self.prefs.hide_unread,"Скрывать счётчики непрочитанных").changed();
-                save|=ui.checkbox(&mut self.prefs.no_webpage,"Отправлять ссылки без предпросмотра").changed();
+                save|=ui.checkbox(&mut self.prefs.hide_unread,crate::lang::t("Hide unread counts","Скрывать счётчики непрочитанных")).changed();
+                save|=ui.checkbox(&mut self.prefs.no_webpage,crate::lang::t("Disable link previews","Отправлять ссылки без предпросмотра")).changed();
                 ui.separator();
                 }else{
-                save|=ui.checkbox(&mut self.prefs.auto,"Автообновление Glasem").changed();
-                ui.small("Проверять стабильные сборки Rust на GitHub при запуске. Устанавливать при выходе.");
+                save|=ui.checkbox(&mut self.prefs.auto,crate::lang::t("Update Glasem automatically","Автообновление Glasem")).changed();
+                ui.small(crate::lang::t("Check GitHub for stable Rust builds at startup and install on exit.","Проверять стабильные сборки Rust на GitHub при запуске. Устанавливать при выходе."));
                 if self.prefs.auto{ui.label(self.updater.status);}
                 ui.label(
                     RichText::new(concat!("Glasem ",env!("CARGO_PKG_VERSION")," · Rust"))
@@ -430,7 +491,7 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                 if self.pending.is_none() {
                     match self.account.stage {
                         Stage::Demo => {
-                            if action(ui, "Выйти из демо", true) {
+                            if action(ui, crate::lang::t("Exit demo","Выйти из демо"), true) {
                                 self.settings = false;
                                 self.account = Account::default();
                                 self.request(Request::Restore);
@@ -438,15 +499,15 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                         }
                         Stage::Chats => {
                             if self.account.call.is_some(){
-                                ui.weak("Чтобы выйти, завершите звонок.");
+                                ui.weak(crate::lang::t("End the call before logging out.","Чтобы выйти, завершите звонок."));
                             }else if self.confirm_exit {
-                                if ui.button("Завершить сеанс на этом устройстве").clicked()
+                                if ui.button(crate::lang::t("Log out on this device","Завершить сеанс на этом устройстве")).clicked()
                                 {
                                     self.request(Request::Logout);
                                     self.confirm_exit = false;
                                     self.settings = false;
                                 }
-                            } else if ui.button("Выйти из Telegram").clicked() {
+                            } else if ui.button(crate::lang::t("Log out of Telegram","Выйти из Telegram")).clicked() {
                                 self.confirm_exit = true;
                             }
                         }
@@ -454,7 +515,7 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                     }
                 }
                 }
-                if self.tab!=3 && ui.add_sized([ui.available_width(),38.],Button::new(RichText::new("Готово").color(MINT)).corner_radius(14).fill(tint(72,196,171,32))).clicked(){self.open_settings(3);}
+                if self.tab!=3 && ui.add_sized([ui.available_width(),38.],Button::new(RichText::new(crate::lang::t("Done","Готово")).color(MINT)).corner_radius(14).fill(tint(72,196,171,32))).clicked(){self.open_settings(3);}
             });
         self.settings &= open;
         let dirty = Id::new("preferences-dirty");
@@ -474,7 +535,12 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
         }
         if self.compact {
             ui.vertical_centered(|ui| {
-                if icon(ui, "search", "Поиск · Ctrl+F", false) {
+                if icon(
+                    ui,
+                    "search",
+                    crate::lang::t("Search · Ctrl+F", "Поиск · Ctrl+F"),
+                    false,
+                ) {
                     self.start_search(ui.ctx());
                 }
             });
@@ -487,13 +553,18 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 3.;
-                        if icon(ui, "search", "Поиск диалогов", false) {
+                        if icon(
+                            ui,
+                            "search",
+                            crate::lang::t("Find chats", "Поиск диалогов"),
+                            false,
+                        ) {
                             self.start_search(ui.ctx());
                         }
                         let input = ui.add(
                             TextEdit::singleline(&mut self.account.query)
                                 .id(Id::new("query"))
-                                .hint_text("Поиск")
+                                .hint_text(crate::lang::t("Search", "Поиск"))
                                 .frame(false)
                                 .desired_width((ui.available_width() - 63.).max(40.)),
                         );
@@ -501,11 +572,16 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                             self.account.global.open = true;
                         }
                         if self.account.global.open {
-                            if icon(ui, "close", "Закрыть поиск", false) {
+                            if icon(
+                                ui,
+                                "close",
+                                crate::lang::t("Close search", "Закрыть поиск"),
+                                false,
+                            ) {
                                 self.close_search();
                             }
                         } else if self.account.stage == Stage::Demo {
-                            if ui.small_button("Вход").clicked() {
+                            if ui.small_button(crate::lang::t("Log in", "Вход")).clicked() {
                                 self.account = Account::default();
                                 self.request(Request::Restore);
                             }
@@ -515,10 +591,14 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                             let (r, button) =
                                 ui.allocate_exact_size(Vec2::splat(32.), Sense::click());
                             self.portrait(ui, r.center(), 14., &me);
-                            if button.on_hover_text("Профиль").clicked() {
+                            if button
+                                .on_hover_text(crate::lang::t("Profile", "Профиль"))
+                                .clicked()
+                            {
                                 self.open_profile(&me);
                             }
-                        } else if icon(ui, "refresh", "Обновить", false) {
+                        } else if icon(ui, "refresh", crate::lang::t("Refresh", "Обновить"), false)
+                        {
                             self.refresh();
                         }
                     });
@@ -663,7 +743,7 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                 if !q.is_empty() && self.account.stage == Stage::Chats {
                     hit = self.results(ui);
                 } else if shown == 0 && self.pending.is_none() {
-                    ui.label("Чаты не найдены");
+                    ui.label(crate::lang::t("No chats found", "Чаты не найдены"));
                 }
                 if matches!(self.pending, Some(Request::Dialogs(true))) {
                     ui.spinner();

@@ -62,7 +62,7 @@ impl IGraphicsEffectD2D1Interop_Impl for Blur_Impl {
 }
 pub struct Air {
     layer: Layer,
-    refresh: Option<std::time::Instant>,
+    refresh: bool,
     root: ContainerVisual,
     _target: DesktopWindowTarget,
     c: Compositor,
@@ -111,7 +111,7 @@ impl Air {
         target.SetRoot(&root)?;
         Ok(Self {
             layer,
-            refresh: Some(std::time::Instant::now()),
+            refresh: true,
             root,
             _target: target,
             c,
@@ -128,12 +128,11 @@ impl Air {
         if shown {
             self.brush = None;
             self.last.clear();
-            self.refresh = Some(std::time::Instant::now());
+            self.refresh = true;
         }
-        if let Some(t) = self.refresh
-            && (shown || t.elapsed().as_millis() > 500)
-        {
-            for handle in [self.layer.front, self.layer.back] {
+        if std::mem::take(&mut self.refresh) {
+            let handle = self.layer.front;
+            {
                 let none = 1i32;
                 unsafe {
                     let _ = DwmSetWindowAttribute(
@@ -155,9 +154,6 @@ impl Air {
                     4,
                 )?;
             }
-            if t.elapsed().as_millis() > 500 {
-                self.refresh = None;
-            }
         }
         if self.last == rects
             && self.radius == radius
@@ -165,6 +161,10 @@ impl Air {
             && self.scale == scale
         {
             return Ok(());
+        }
+        if radius > 0 && !rects.is_empty() && !clip(self.layer.back, &regions(rects, corner, scale))
+        {
+            return Err(Error::from_thread());
         }
         let children = self.root.Children()?;
         children.RemoveAll()?;
@@ -210,7 +210,7 @@ impl Air {
     }
     pub fn invalidate(&mut self) {
         self.brush = None;
-        self.refresh = Some(std::time::Instant::now());
+        self.refresh = true;
         self.last.clear();
     }
 }
@@ -224,6 +224,21 @@ struct Layer {
 impl Layer {
     fn new(front: Handle, composition: bool) -> Result<Self> {
         let null = std::ptr::null_mut();
+        let name = windows_sys::core::w!("Glasem.Air.Surface");
+        let instance = unsafe {
+            windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null())
+        };
+        // A system STATIC control paints an opaque client area during activation.
+        // Leave the entire surface to the desktop compositor.
+        let class = wm::WNDCLASSW {
+            lpfnWndProc: Some(wm::DefWindowProcW),
+            hInstance: instance,
+            lpszClassName: name,
+            ..Default::default()
+        };
+        unsafe {
+            wm::RegisterClassW(&class);
+        }
         // A no-redirection surface hosts only the compositor tree, behind the GL client.
         let back = unsafe {
             wm::CreateWindowExW(
@@ -235,7 +250,7 @@ impl Layer {
                     }
                     | wm::WS_EX_TOOLWINDOW
                     | wm::WS_EX_NOACTIVATE,
-                windows_sys::core::w!("STATIC"),
+                name,
                 std::ptr::null(),
                 wm::WS_POPUP | wm::WS_DISABLED,
                 0,
@@ -244,7 +259,7 @@ impl Layer {
                 1,
                 null,
                 null,
-                null,
+                instance,
                 null,
             )
         };
