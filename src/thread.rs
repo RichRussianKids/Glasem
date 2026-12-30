@@ -181,7 +181,21 @@ impl Glasem {
                                 self.save_prefs();
                                 ui.close();
                             }
-                            if message_menu::row(
+                            if !demo&&(self.prefs.keep_deleted||self.prefs.keep_edits){
+if self.prefs.archive_excluded.contains(&id){
+if message_menu::row(ui,"archive",lang::t("Resume local history","Возобновить историю")).clicked(){self.prefs.archive_excluded.remove(&id);self.save_prefs();ui.close();}
+}else{
+message_menu::sub(ui,"hide",lang::t("Exclude from history","Исключить из истории"),|ui|{
+ui.set_max_width(235.);
+ui.label(lang::t("This clears locally saved edits and deleted text for this chat only. Telegram is unaffected.","Локальные правки и удалённые тексты этого чата будут очищены. Переписка в Telegram сохранится."));
+if ui.button(lang::t("Clear and exclude","Очистить и исключить")).clicked(){
+self.prefs.archive_excluded.insert(id);self.account.archive.apply(&self.prefs);
+if let Some(rows)=self.account.messages.get_mut(&id){rows.retain(|m|!m.deleted);}
+if let Err(err)=self.account.archive.flush(){self.error=err.to_string();}
+self.save_prefs();ui.close();
+}
+});}}
+if message_menu::row(
                                 ui,
                                 "archive",
                                 lang::t("Local history", "Локальная история"),

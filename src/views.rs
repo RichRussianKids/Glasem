@@ -418,6 +418,9 @@ save|=ui.checkbox(&mut self.prefs.mark_after_send,crate::lang::t("Mark as read a
 ui.weak(lang::t("Protected by Windows. Files and edits are excluded.","Защищено Windows. Вложения и текст текущей правки не сохраняются."));
 ui.separator();
 if message_menu::row(ui,"archive",lang::t("Browse local history","Локальная история")).clicked(){self.open_settings(11);}
+if !self.prefs.archive_excluded.is_empty(){ui.collapsing(format!("{} · {}",lang::t("Excluded chats","Исключённые чаты"),self.prefs.archive_excluded.len()),|ui|{
+self.prefs.archive_excluded.retain(|id|{let name=self.account.chats.iter().find(|c|c.id==*id).map_or_else(||id.to_string(),|c|c.name.clone());
+let remove=ui.horizontal(|ui|{let r=ui.button(lang::t("Resume","Возобновить")).clicked();ui.label(name);r}).inner;save|=remove;!remove});});}
 let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,crate::lang::t("Keep deleted text","Сохранять удалённый текст")).changed();
                 changed |= ui.checkbox(&mut self.prefs.keep_edits,crate::lang::t("Keep earlier text versions","Хранить предыдущие версии текста")).changed();
                 ui.small(crate::lang::t("Up to 1,000 messages on this PC. Turning an option off clears its history. Right-click a message to view edits.","До 1000 сообщений на этом ПК. Отключение очищает соответствующую историю. Для просмотра правок нажмите правой кнопкой на сообщение."));

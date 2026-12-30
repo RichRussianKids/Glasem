@@ -579,6 +579,7 @@ impl Glasem {
                         ui.with_layout(Layout::right_to_left(Align::Center),|ui|{if icon(ui,"close",crate::lang::t("Close","Закрыть"),false){open=false;}});
                     });
                     ui.add_space(9.);
+                    self.story_buttons(ui,&c);ui.add_space(6.);
                     ui.spacing_mut().item_spacing.y=2.;
                     for (i,(tab,symbol,name)) in gallery::saved().into_iter().enumerate(){
                         let (r,response)=ui.allocate_exact_size(vec2(ui.available_width(),43.),Sense::click());
@@ -676,7 +677,7 @@ if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_no
                             if c.verified {
                                 ui.colored_label(MINT, crate::lang::t("Verified account","Подтверждённый аккаунт"));
                             }
-                            ui.colored_label(if c.online() { MINT } else { DIM }, c.subtitle());
+                            ui.colored_label(if c.online() { MINT } else { DIM }, c.subtitle());self.story_buttons(ui,&c);
                         });
                         ui.add_space(6.);
                         ui.horizontal(|ui| {

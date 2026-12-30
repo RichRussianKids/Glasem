@@ -71,6 +71,9 @@ impl Archive {
     }
     pub fn apply(&mut self, p: &Settings) {
         self.records.retain_mut(|r| {
+            if p.archive_excluded.contains(&r.chat) {
+                return false;
+            }
             if !p.keep_edits {
                 r.edits.clear()
             }
@@ -83,7 +86,7 @@ impl Archive {
         self.dirty = true;
     }
     pub fn observe(&mut self, chat: i64, m: &Bubble, p: &Settings) {
-        if !(p.keep_deleted || p.keep_edits) {
+        if p.archive_excluded.contains(&chat) || !(p.keep_deleted || p.keep_edits) {
             return;
         }
         let index = self
@@ -203,6 +206,27 @@ mod tests {
         assert_eq!(a.edits(1, 8).unwrap().len(), 2);
         a.apply(&Settings::default());
         assert!(a.records.is_empty());
+    }
+    #[test]
+    fn excluded_chat_purges_only_its_history() {
+        let mut a = Archive::default();
+        let mut p = Settings {
+            keep_edits: true,
+            keep_deleted: true,
+            ..Default::default()
+        };
+        for id in [5, 6] {
+            a.observe(id, &row("first"), &p);
+            a.observe(id, &row("second"), &p);
+        }
+        p.archive_excluded.insert(5);
+        a.apply(&p);
+        a.observe(5, &row("third"), &p);
+        assert!(a.records.iter().all(|r| r.chat == 6));
+        assert_eq!(a.edits(6, 8).unwrap().len(), 1);
+        p.archive_excluded.clear();
+        a.observe(5, &row("new"), &p);
+        assert_eq!(a.records.len(), 2);
     }
     #[test]
     fn protected_content_is_not_archived() {

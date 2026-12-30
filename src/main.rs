@@ -31,6 +31,7 @@ mod profile;
 mod reactions;
 mod settings;
 mod storage;
+mod stories;
 mod suite;
 mod thread;
 mod updater;
@@ -119,6 +120,7 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    deck: Option<stories::Deck>,
     tools: suite::Tools,
     journal: archive::Journal,
     post: Option<(String, i32)>,
@@ -422,6 +424,13 @@ impl Glasem {
             }
             match event {
                 Event::Global(q, page) => self.account.global.accept(q, page),
+                Event::Stories(id, result) => {
+                    if let Some(d) = &mut self.account.deck
+                        && let Some(job) = d.accept(ctx, id, result)
+                    {
+                        self.request(Request::Stories(id, job));
+                    }
+                }
                 Event::Tools(id, result) => self.finish_tools(id, result),
                 Event::Managed(id, a) => self.managed(id, a),
                 Event::Reader(id, rows) => {
@@ -679,6 +688,7 @@ impl Glasem {
                     }
                     self.settings = false;
                     self.prefs.ghost_chats.clear();
+                    self.prefs.archive_excluded.clear();
                     self.save_prefs();
                     self.account = Account::default();
                     self.request(Request::Qr);
@@ -1204,7 +1214,8 @@ impl eframe::App for Glasem {
             12,
             tint(12, 21, 34, if split { 194 } else { 236 }),
         );
-        if self.account.tools.panel.is_none()
+        if self.account.deck.is_none()
+            && self.account.tools.panel.is_none()
             && self.account.gifts.is_none()
             && ctx.input(|i| i.key_pressed(Key::Escape))
         {
@@ -1285,6 +1296,7 @@ impl eframe::App for Glasem {
         self.call_panel(ctx);
         self.message_panels(ctx);
         self.tools_ui(ctx);
+        self.stories_ui(ctx);
         links::confirmation(ctx);
         if let Some(g) = &mut self.account.gifts
             && (self.prefs.streamer || g.show(ctx, &mut self.account.picker, &self.link))

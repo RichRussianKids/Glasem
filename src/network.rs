@@ -43,6 +43,7 @@ use std::{
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub enum Request {
+    Stories(i64, crate::stories::Job),
     Tools(i64, crate::suite::Job),
     Manage(i64, crate::dialog::Action),
     Global(String),
@@ -82,6 +83,7 @@ pub enum Request {
     SavedCounts(i64),
 }
 pub enum Event {
+    Stories(i64, crate::stories::Reply),
     Tools(i64, crate::suite::Reply),
     Managed(i64, crate::dialog::Action),
     Reader(i64, Vec<Bubble>),
@@ -731,6 +733,9 @@ impl Worker {
                         .collect(),
                 ))
             }
+            Request::Stories(id, job) => {
+                crate::stories::run(self.client()?, self.peer(id)?, id, job).await
+            }
             Request::Tools(id, job) => {
                 let dest = if let crate::suite::Job::Forward(target, ..) = &job {
                     Some(self.peer(*target)?)
@@ -1287,16 +1292,24 @@ async fn thumbnail(
     client: Client,
     sizes: Vec<grammers_client::media::PhotoSize>,
 ) -> Result<egui::ColorImage> {
+    sized_preview(client, sizes, false).await
+}
+pub async fn sized_preview(
+    client: Client,
+    sizes: Vec<grammers_client::media::PhotoSize>,
+    large: bool,
+) -> Result<egui::ColorImage> {
+    let limit = if large { 4 * 1024 * 1024 } else { 384 * 1024 };
     let thumb = sizes
         .iter()
-        .filter(|s| (1..=384 * 1024).contains(&s.size()))
-        .min_by_key(|s| s.size().abs_diff(64000))
+        .filter(|s| (1..=limit).contains(&s.size()))
+        .min_by_key(|s| s.size().abs_diff(if large { limit } else { 64000 }))
         .context(crate::lang::t("No thumbnail", "Нет миниатюры"))?;
     let mut download = client.iter_download(thumb);
     let mut data = Vec::new();
     while let Some(chunk) = download.next().await? {
         ensure!(
-            data.len() + chunk.len() <= 384 * 1024,
+            data.len() + chunk.len() <= limit,
             crate::lang::t("Size", "Размер")
         );
         data.extend(chunk);
@@ -1312,7 +1325,13 @@ async fn thumbnail(
         limits.max_image_height = Some(4096);
         limits.max_alloc = Some(64 << 20);
         reader.limits(limits);
-        let img = reader.decode()?.thumbnail(600, 520).into_rgba8();
+        let img = reader
+            .decode()?
+            .thumbnail(
+                if large { 1440 } else { 600 },
+                if large { 1920 } else { 520 },
+            )
+            .into_rgba8();
         Ok(egui::ColorImage::from_rgba_unmultiplied(
             [img.width() as usize, img.height() as usize],
             img.as_raw(),
