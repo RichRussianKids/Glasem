@@ -220,6 +220,15 @@ pub fn glyph(p: &Painter, c: Pos2, kind: &str, col: Color32) {
             line(-2., 0., 8., 0.);
             path(&[(4., -4.), (8., 0.), (4., 4.)]);
         }
+        "clock" => {
+            p.circle_stroke(c, 7.5, Stroke::new(1.5_f32, col));
+            line(0., -4., 0., 0.);
+            line(0., 0., 3., 2.);
+        }
+        "reply" => {
+            path(&[(-2., -6.), (-8., 0.), (-2., 6.)]);
+            path(&[(-8., 0.), (1., 0.), (5., 1.), (7., 4.), (7., 7.)]);
+        }
         "search" => {
             p.circle_stroke(c - vec2(1.5, 1.5), 6., stroke);
             line(3., 3., 8., 8.);
@@ -508,13 +517,15 @@ pub fn glyph(p: &Painter, c: Pos2, kind: &str, col: Color32) {
         _ => {}
     }
 }
-pub fn dots(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+pub fn dots(ui: &mut Ui, style: ([u8; 3], u8, u8), content: impl FnOnce(&mut Ui)) {
     let (r, response) = ui.allocate_exact_size(Vec2::splat(34.), Sense::click());
     if response.hovered() {
         ui.painter().rect_filled(r, 10, white(23));
     }
     glyph(ui.painter(), r.center(), "more", INK);
-    Popup::menu(&response).show(content);
+    Popup::menu(&response)
+        .frame(Frame::NONE)
+        .show(|ui| crate::present::popup(ui, style, content));
 }
 
 pub fn landscape(ui: &mut Ui, width: f32) {

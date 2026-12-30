@@ -23,7 +23,10 @@ fn draw(response: &Response, kind: &str) {
     let col = if response.hovered() { MINT } else { DIM };
     if matches!(
         kind,
-        "device"
+        "clock"
+            | "search"
+            | "link"
+            | "device"
             | "bell"
             | "muted"
             | "read"

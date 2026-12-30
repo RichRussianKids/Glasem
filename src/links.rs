@@ -11,6 +11,7 @@ pub enum Target {
     Confirm(String),
     Gift(String),
     Chat(String),
+    Post(String, i32),
     Url(String),
 }
 fn parse(raw: &str) -> Option<Target> {
@@ -37,6 +38,40 @@ fn parse(raw: &str) -> Option<Target> {
         return None;
     }
     let name = url.path().trim_matches('/');
+    if matches!(url.host_str(), Some("t.me" | "telegram.me" | "www.t.me"))
+        && url.port().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && let Some((channel, number)) = name.strip_prefix("s/").unwrap_or(name).split_once('/')
+        && channel.len() <= 32
+        && channel
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphabetic)
+        && channel
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !matches!(
+            channel,
+            "c" | "s"
+                | "share"
+                | "joinchat"
+                | "proxy"
+                | "login"
+                | "socks"
+                | "nft"
+                | "addstickers"
+                | "invoice"
+                | "boost"
+                | "addemoji"
+        )
+        && number.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(mid) = number.parse::<i32>()
+        && mid > 0
+    {
+        return Some(Target::Post(channel.into(), mid));
+    }
+
     if matches!(url.host_str(), Some("t.me" | "telegram.me" | "www.t.me"))
         && let Some(slug) = name.strip_prefix("nft/")
         && slug.len() <= 128
@@ -440,7 +475,7 @@ fn telegram_links() {
     assert_eq!(targets.len(), 4);
     assert!(matches!(&targets[0],Target::Chat(s) if s=="televensi"));
     assert!(matches!(&targets[1],Target::Chat(s) if s=="abc_bot"));
-    assert!(matches!(targets[2], Target::Url(_)));
+    assert!(matches!(&targets[2],Target::Post(name,123)if name=="test"));
     assert!(matches!(targets[3], Target::Url(_)));
 }
 #[test]
@@ -555,4 +590,21 @@ fn masked_links_do_not_fall_back_to_visible_domains() {
     let (_, hits) = layout(&Context::default(), text, 15., &parts, (1, 1));
     assert!(hits.is_empty());
     assert!(parse("https://user:password@example.test").is_none());
+}
+
+#[test]
+fn post_links_keep_external_routes() {
+    assert!(
+        matches!(parse("https://t.me/s/news_1/2055"),Some(Target::Post(name,2055)) if name=="news_1")
+    );
+    for link in [
+        "https://t.me.evil.org/feed/12",
+        "https://t.me/login/123",
+        "t.me/c/25/33",
+        "t.me/test/1?comment=22",
+        "t.me/test/0",
+        "t.me/test/2147483648",
+    ] {
+        assert!(!matches!(parse(link), Some(Target::Post(..))));
+    }
 }

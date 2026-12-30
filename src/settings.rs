@@ -1,5 +1,5 @@
 use super::*;
-fn sections() -> [(&'static str, &'static str, [u8; 3]); 11] {
+fn sections() -> [(&'static str, &'static str, [u8; 3]); 12] {
     [
         (
             crate::lang::t("Appearance", "Оформление"),
@@ -44,11 +44,19 @@ fn sections() -> [(&'static str, &'static str, [u8; 3]); 11] {
             "bell",
             [239, 137, 69],
         ),
+        (
+            lang::t("Local history", "Локальная история"),
+            "archive",
+            [127, 139, 220],
+        ),
     ]
 }
 impl Glasem {
     pub fn open_settings(&mut self, n: usize) {
         self.tab = n;
+        if n == 11 {
+            self.account.journal = archive::Journal::for_chat(None);
+        }
         self.settings = true;
         self.confirm_exit = false;
         self.account.settings_search.clear();
@@ -166,7 +174,7 @@ impl Glasem {
                         .desired_width(325.),
                 );
                 let q = self.account.settings_search.to_lowercase();
-                for group in [&[0, 1, 6][..], &[4, 5, 8][..], &[10, 9, 7, 2][..]] {
+                for group in [&[0, 1, 11, 6][..], &[4, 5, 8][..], &[10, 9, 7, 2][..]] {
                     let ids: Vec<usize> = group
                         .iter()
                         .copied()
@@ -315,6 +323,32 @@ impl Glasem {
                 }
                 if self.pending.is_some() {
                     ui.spinner();
+                }
+            }
+            11 => {
+                if let Some((id, mid)) = self.account.archive.journal(
+                    ui,
+                    &mut self.account.journal,
+                    &self.account.chats,
+                    &self.prefs,
+                    self.pattern.as_ref(),
+                ) && (self.pending.is_none()
+                    || matches!(
+                        self.pending,
+                        Some(Request::History(..) | Request::Dialogs(_))
+                    ))
+                {
+                    self.settings = false;
+                    self.account.global.jump = Some((id, mid));
+                    self.select(id);
+                }
+                if let Some((id, mid)) = self.account.journal.forgotten.take() {
+                    if let Some(rows) = self.account.messages.get_mut(&id) {
+                        rows.retain(|m| !m.deleted || m.id != mid);
+                    }
+                    if let Err(e) = self.account.archive.flush() {
+                        self.error = e.to_string();
+                    }
                 }
             }
             10 => self.prefs.notifications.panel(ui, save),

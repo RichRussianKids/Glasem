@@ -8,6 +8,9 @@ use grammers_session::types::{PeerId, PeerKind};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+#[path = "journal.rs"]
+mod journal;
+pub use journal::Journal;
 #[derive(Default, Serialize, Deserialize)]
 struct Record {
     chat: i64,

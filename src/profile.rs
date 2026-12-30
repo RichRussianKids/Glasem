@@ -632,17 +632,17 @@ if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_no
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.visuals_mut().button_frame = false;
-                        dots(ui,|ui| {
-                            if ui.button(crate::lang::t("Copy ID","Копировать ID")).clicked() {
+                        dots(ui,(self.prefs.menu_color,self.prefs.menu_alpha,self.prefs.menu_blur),|ui| {
+                            if message_menu::row(ui,"copy",crate::lang::t("Copy ID","Копировать ID")).clicked() {
                                 ctx.copy_text(id.to_string());
                                 ui.close();
                             }
-                            if !c.username.is_empty() && ui.button(crate::lang::t("Copy link","Скопировать ссылку")).clicked()
+                            if !c.username.is_empty() && message_menu::row(ui,"link",crate::lang::t("Copy link","Скопировать ссылку")).clicked()
                             {
                                 ctx.copy_text(link.clone());
                                 ui.close();
                             }
-                            if ui.button(crate::lang::t("Search messages","Поиск по переписке")).clicked() {
+                            if message_menu::row(ui,"search",crate::lang::t("Search messages","Поиск по переписке")).clicked() {
                                 find = true;
                                 goto = true;
                                 ui.close();
@@ -706,7 +706,7 @@ if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_no
                                     goto = true;
                                     ui.close();
                                 }
-                                if ui.button(crate::lang::t("Copy ID","Копировать ID")).clicked() {
+                                if message_menu::row(ui,"copy",crate::lang::t("Copy ID","Копировать ID")).clicked() {
                                     ctx.copy_text(id.to_string());
                                     ui.close();
                                 }

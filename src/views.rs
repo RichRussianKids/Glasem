@@ -328,7 +328,7 @@ impl Glasem {
                 ui.spacing_mut().item_spacing.y = 8.;
 
                 ui.spacing_mut().button_padding=vec2(8.,6.);
-                ui.visuals_mut().selection.bg_fill=tint(97,86,174,225);
+                ui.visuals_mut().selection.bg_fill=self.prefs.accent().gamma_multiply(0.35);
                 self.settings_header(ui);
                 if self.tab>=3{self.settings_section(ui,&mut save);}
                 else if self.tab==0 {
@@ -406,7 +406,11 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                 ui.strong(crate::lang::t("Message history","История сообщений"));
                 save|=ui.checkbox(&mut self.prefs.dim_deleted,crate::lang::t("Dim deleted messages","Приглушать удалённые сообщения")).changed();
                 save|=ui.checkbox(&mut self.prefs.save_bots,crate::lang::t("Also save history for bots","Сохранять историю и для ботов")).changed();
-                let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,crate::lang::t("Keep deleted text","Сохранять удалённый текст")).changed();
+                save|=ui.checkbox(&mut self.prefs.local_drafts,lang::t("Keep text drafts on this PC","Сохранять текстовые черновики на этом ПК")).changed();
+ui.weak(lang::t("Protected by Windows. Files and edits are excluded.","Защищено Windows. Вложения и текст текущей правки не сохраняются."));
+ui.separator();
+if message_menu::row(ui,"archive",lang::t("Browse local history","Локальная история")).clicked(){self.open_settings(11);}
+let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,crate::lang::t("Keep deleted text","Сохранять удалённый текст")).changed();
                 changed |= ui.checkbox(&mut self.prefs.keep_edits,crate::lang::t("Keep earlier text versions","Хранить предыдущие версии текста")).changed();
                 ui.small(crate::lang::t("Up to 1,000 messages on this PC. Turning an option off clears its history. Right-click a message to view edits.","До 1000 сообщений на этом ПК. Отключение очищает соответствующую историю. Для просмотра правок нажмите правой кнопкой на сообщение."));
                 if changed {
@@ -515,7 +519,7 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                     }
                 }
                 }
-                if self.tab!=3 && ui.add_sized([ui.available_width(),38.],Button::new(RichText::new(crate::lang::t("Done","Готово")).color(MINT)).corner_radius(14).fill(tint(72,196,171,32))).clicked(){self.open_settings(3);}
+                if self.tab!=3 && ui.add_sized([ui.available_width(),38.],Button::new(RichText::new(crate::lang::t("Done","Готово")).color(self.prefs.accent())).corner_radius(14).fill(self.prefs.accent().gamma_multiply(0.14))).clicked(){self.open_settings(3);}
             });
         self.settings &= open;
         let dirty = Id::new("preferences-dirty");
@@ -704,7 +708,33 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                                 12.
                             },
                     ));
-                    clipped_line(&sub, r.min + vec2(56., 39.), preview, 13.5, false, DIM);
+                    if !self.prefs.streamer
+                        && let Some(d) = self
+                            .account
+                            .vault
+                            .parked
+                            .get(&chat.id)
+                            .or_else(|| self.account.drafts.get(&chat.id))
+                        && (!d.text.trim().is_empty() || d.file.is_some())
+                    {
+                        let description = if d.text.trim().is_empty() {
+                            lang::t("Attachment", "Вложение").into()
+                        } else {
+                            snippet(&d.text, 52)
+                        };
+                        let caption = lang::t("Draft", "Черновик");
+                        let color = Color32::from_rgb(255, 154, 138);
+                        let at = r.min + vec2(56., 39.);
+                        clipped_line(&sub, at, caption, 13.5, true, color);
+                        let dx = sub
+                            .layout_no_wrap(caption.to_owned(), font(13.5, true), color)
+                            .size()
+                            .x
+                            + 6.;
+                        clipped_line(&sub, at + vec2(dx, 0.), &description, 13.5, false, DIM);
+                    } else {
+                        clipped_line(&sub, r.min + vec2(56., 39.), preview, 13.5, false, DIM);
+                    }
                     label(
                         p,
                         r.right_top() + vec2(-6., 17.),

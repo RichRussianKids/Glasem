@@ -44,6 +44,7 @@ impl LayoutMode {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub local_drafts: bool,
     pub notifications: crate::notify::Options,
     pub russian: bool,
     pub device: crate::devices::Choice,
@@ -98,6 +99,7 @@ impl Default for Settings {
             menu_color: [21, 24, 32],
             menu_alpha: 204,
             menu_blur: 10,
+            local_drafts: true,
             notifications: Default::default(),
             russian: false,
             device: Default::default(),
@@ -376,7 +378,7 @@ pub fn demo() -> (Vec<Chat>, Vec<Bubble>) {
         own,
         text: text.into(),
         time: time.into(),
-        day: "Сегодня".into(),
+        day: crate::lang::t("Today", "Сегодня").into(),
         photo: i == 3,
         reactions: if i == 3 {
             "❤  2     👍  1".into()

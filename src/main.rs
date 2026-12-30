@@ -11,6 +11,7 @@ mod browse;
 mod calls;
 mod devices;
 mod dialog;
+mod drafts;
 mod emoji;
 mod folders;
 mod gallery;
@@ -117,6 +118,9 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    journal: archive::Journal,
+    post: Option<(String, i32)>,
+    vault: drafts::Vault,
     tray: notify::Tray,
     dialog: dialog::State,
     global: global::State,
@@ -363,7 +367,7 @@ impl Glasem {
                         id: 1,
                         text: chat.preview.clone(),
                         time: chat.time.clone(),
-                        day: "Сегодня".into(),
+                        day: lang::t("Today", "Сегодня").into(),
                         ..Default::default()
                     }]
                 });
@@ -371,7 +375,8 @@ impl Glasem {
         } else {
             self.account.messages.clear();
             self.account.photos.clear();
-            self.request(Request::History(id, 0, !self.prefs.ghost));
+            let jump = self.account.global.jump.is_some_and(|(peer, _)| peer == id);
+            self.request(Request::History(id, 0, !self.prefs.ghost && !jump));
             if let Some((peer, mid)) = self.account.global.jump.take()
                 && peer == id
             {
@@ -422,6 +427,11 @@ impl Glasem {
                 }
                 Event::Resolved(c) => {
                     let id = c.id;
+                    if let Some((name, mid)) = self.account.post.take()
+                        && name.eq_ignore_ascii_case(&c.username)
+                    {
+                        self.account.global.jump = Some((id, mid));
+                    }
                     if let Some(old) = self.account.chats.iter_mut().find(|x| x.id == id) {
                         old.peer = c.peer;
                         old.post_messages = c.post_messages;
@@ -649,6 +659,7 @@ impl Glasem {
                 }
                 Event::Waiting => self.next_sync = Instant::now() + Duration::from_millis(650),
                 Event::Error(e) => {
+                    self.account.post = None;
                     if self.account.stage == Stage::Qr {
                         self.account.qr = None;
                         self.account.stage = Stage::Restore;
@@ -657,6 +668,9 @@ impl Glasem {
                     self.next_sync = Instant::now() + Duration::from_secs(30);
                 }
                 Event::SignedOut => {
+                    if let Err(e) = self.account.vault.purge() {
+                        self.error = e.to_string();
+                    }
                     self.settings = false;
                     self.account = Account::default();
                     self.request(Request::Qr);
@@ -738,12 +752,25 @@ impl Glasem {
                     if self.prefs.ghost && self.prefs.offline {
                         let _ = self.link.tx.send(Request::Offline);
                     }
+                    let restored = drafts::Vault::open(uid, self.prefs.local_drafts);
+                    if let Err(e) = &restored {
+                        self.error = format!(
+                            "{} · {e}",
+                            lang::t(
+                                "Could not restore drafts",
+                                "Не удалось восстановить черновики"
+                            )
+                        );
+                    }
+                    let (vault, drafts) = restored.unwrap_or_default();
                     let mut archive = archive::Archive::open(uid);
                     let unavailable = archive.is_err();
                     if let Ok(ref mut history) = archive {
                         history.apply(&self.prefs);
                     }
                     self.account = Account {
+                        vault,
+                        drafts,
                         archive: archive.unwrap_or_default(),
                         filter: usize::from(self.prefs.hide_all),
                         stage: Stage::Chats,
@@ -857,7 +884,8 @@ impl Glasem {
                         .decorate(id, msgs, self.account.exhausted);
                 }
                 Event::Sent(id) => {
-                    self.account.drafts.remove(&id);
+                    self.account.finish_edit(id);
+                    self.checkpoint(None);
                     if self.prefs.ghost && self.prefs.mark_after_send {
                         self.request(Request::Mark(id, true));
                     } else {
@@ -1002,7 +1030,7 @@ impl Glasem {
                     own: true,
                     text,
                     time,
-                    day: "Сегодня".into(),
+                    day: lang::t("Today", "Сегодня").into(),
                     reply: draft.reply,
                     ..Default::default()
                 });
@@ -1014,7 +1042,7 @@ impl Glasem {
                 c.own = true;
                 c.time = m.time.clone();
             }
-            *d = Draft::default();
+            self.account.finish_edit(id);
         } else {
             self.request(Request::Send(
                 id,
@@ -1045,6 +1073,7 @@ impl eframe::App for Glasem {
         [0.; 4]
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.checkpoint(None);
         if let Some(v) = &self.account.call {
             self.voice_command(calls::Command::End(v.id));
             let until = Instant::now() + Duration::from_secs(1);
@@ -1232,6 +1261,7 @@ impl eframe::App for Glasem {
         if self.settings {
             self.preferences(ctx);
         }
+        self.checkpoint(Some(ctx));
         self.call_panel(ctx);
         self.message_panels(ctx);
         links::confirmation(ctx);
@@ -1373,7 +1403,7 @@ impl Glasem {
                             id: 1,
                             album: Some(1),
                             photo: true,
-                            day: "Сегодня".into(),
+                            day: lang::t("Today", "Сегодня").into(),
                             time: "11:12".into(),
                             ..Default::default()
                         },
@@ -1381,14 +1411,14 @@ impl Glasem {
                             id: 3,
                             album: Some(1),
                             photo: true,
-                            day: "Сегодня".into(),
+                            day: lang::t("Today", "Сегодня").into(),
                             ..Default::default()
                         },
                         Bubble {
                             id: 4,
                             album: Some(1),
                             photo: true,
-                            day: "Сегодня".into(),
+                            day: lang::t("Today", "Сегодня").into(),
                             ..Default::default()
                         },
                         Bubble {
@@ -1397,7 +1427,7 @@ impl Glasem {
                             bytes: Some(2138000),
                             photo: true,
                             own: true,
-                            day: "Сегодня".into(),
+                            day: lang::t("Today", "Сегодня").into(),
                             time: "12:20".into(),
                             text: crate::lang::t("New channel post", "Новая публикация в канале")
                                 .into(),
@@ -1676,4 +1706,71 @@ fn click_mention_and_load_visible_thumbnail() {
     assert!(matches!(rx.try_recv(), Ok(Request::Preview(1, 31))));
     assert!(rx.try_recv().is_err());
     assert_eq!(app.account.resolve.as_deref(), Some("televensi"));
+}
+
+#[test]
+fn jumping_to_post_does_not_read_dialog() {
+    let mut app = test_app();
+    app.account.stage = Stage::Chats;
+    app.prefs.ghost = false;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.link.tx = tx;
+    app.account.global.jump = Some((53, 98));
+    app.select(53);
+    assert!(matches!(rx.try_recv(), Ok(Request::History(53, 0, false))));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Request::Browse(53, _, browse::Mode::Around(98)))
+    ));
+}
+#[test]
+fn render_compose_and_local_history() {
+    let ctx = Context::default();
+    setup(&ctx);
+    let mut app = test_app();
+    app.demo();
+    app.prefs.keep_edits = true;
+    app.prefs.keep_deleted = true;
+    let mut m = Bubble {
+        id: 5,
+        text: "demo one".into(),
+        retainable: true,
+        ..Default::default()
+    };
+    app.account.archive.observe(1, &m, &app.prefs);
+    m.text = "demo two".into();
+    app.account.archive.observe(1, &m, &app.prefs);
+    app.account.drafts.insert(
+        1,
+        Draft {
+            text: "draft".into(),
+            reply: Some(5),
+            file: Some("text.txt".into()),
+            ..Default::default()
+        },
+    );
+    for (layout, _) in LayoutMode::all() {
+        app.prefs.layout = layout;
+        for size in [vec2(820., 615.), vec2(1200., 826.)] {
+            for settings in [false, true] {
+                app.settings = settings;
+                if settings {
+                    app.open_settings(11);
+                }
+                let _ = ctx.run(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        app.workspace(ctx);
+                        if app.settings {
+                            app.preferences(ctx);
+                        }
+                    },
+                );
+            }
+        }
+    }
+    assert_eq!(app.account.drafts[&1].text, "draft");
 }

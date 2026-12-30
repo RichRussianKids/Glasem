@@ -133,44 +133,88 @@ impl Glasem {
                         };
                     }
                     ui.visuals_mut().button_frame = false;
-                    dots(ui, |ui| {
-                        if ui.button(crate::lang::t("Profile", "Профиль")).clicked() {
-                            self.open_profile(&chat);
-                            ui.close();
-                        }
-                        if ui
-                            .button(crate::lang::t("Copy ID", "Копировать ID"))
+                    dots(
+                        ui,
+                        (
+                            self.prefs.menu_color,
+                            self.prefs.menu_alpha,
+                            self.prefs.menu_blur,
+                        ),
+                        |ui| {
+                            if message_menu::row(
+                                ui,
+                                "archive",
+                                lang::t("Local history", "Локальная история"),
+                            )
                             .clicked()
-                        {
-                            ctx.copy_text(id.to_string());
-                            ui.close();
-                        }
-                        if self.account.stage == Stage::Chats {
-                            for (read, name) in [
-                                (true, crate::lang::t("Mark as read", "Отметить прочитанным")),
-                                (
-                                    false,
-                                    crate::lang::t("Mark as unread", "Отметить непрочитанным"),
-                                ),
-                            ] {
-                                if ui
-                                    .add_enabled(self.pending.is_none(), Button::new(name))
+                            {
+                                self.open_settings(11);
+                                self.account.journal = archive::Journal::for_chat(Some(id));
+                                ui.close();
+                            }
+                            if message_menu::row(ui, "user", crate::lang::t("Profile", "Профиль"))
+                                .clicked()
+                            {
+                                self.open_profile(&chat);
+                                ui.close();
+                            }
+                            if message_menu::row(
+                                ui,
+                                "copy",
+                                crate::lang::t("Copy ID", "Копировать ID"),
+                            )
+                            .clicked()
+                            {
+                                ctx.copy_text(id.to_string());
+                                ui.close();
+                            }
+                            if self.account.stage == Stage::Chats {
+                                ui.separator();
+                                if !chat.own_dialog
+                                    && message_menu::row(
+                                        ui,
+                                        if chat.muted { "bell" } else { "muted" },
+                                        if chat.muted {
+                                            lang::t("Unmute", "Включить звук")
+                                        } else {
+                                            lang::t("Mute", "Выключить звук")
+                                        },
+                                    )
                                     .clicked()
                                 {
-                                    self.request(Request::Mark(id, read));
+                                    self.account.dialog.choice =
+                                        Some((chat.clone(), dialog::Action::Mute(!chat.muted)));
                                     ui.close();
                                 }
+                                for (read, name) in [
+                                    (true, crate::lang::t("Mark as read", "Отметить прочитанным")),
+                                    (
+                                        false,
+                                        crate::lang::t("Mark as unread", "Отметить непрочитанным"),
+                                    ),
+                                ] {
+                                    if read == (chat.unread > 0)
+                                        && message_menu::row(ui, "read", name).clicked()
+                                    {
+                                        self.account.dialog.choice =
+                                            Some((chat.clone(), dialog::Action::Read(read)));
+                                        ui.close();
+                                    }
+                                }
                             }
-                        }
-                        if ui
-                            .button(crate::lang::t("AyuGram settings", "Настройки AyuGram"))
+                            if message_menu::row(
+                                ui,
+                                "ghost",
+                                crate::lang::t("AyuGram settings", "Настройки AyuGram"),
+                            )
                             .clicked()
-                        {
-                            self.tab = 1;
-                            self.settings = true;
-                            ui.close();
-                        }
-                    });
+                            {
+                                self.tab = 1;
+                                self.settings = true;
+                                ui.close();
+                            }
+                        },
+                    );
                 });
                 if let Some(pin) = self.account.messages.get(&id).and_then(|v| {
                     v.iter().rev().find(|m| {
@@ -589,6 +633,7 @@ if !m.reactions.is_empty()
                                                     ui.close();
                                                 }
                                                 if looking&&!context&&row(ui,"reply",crate::lang::t("Show in chat","Показать в чате")).clicked(){jump=Some(m.id);ui.close();}
+if (chat.channel||chat.group)&&!chat.username.is_empty()&&!m.deleted&&popup_mid>0&&row(ui,"link",lang::t("Copy message link","Копировать ссылку на сообщение")).clicked(){ctx.copy_text(format!("https://t.me/{}/{}",chat.username,popup_mid));ui.close();}
 if m.photo&&!demo&&!m.deleted && row(ui,"copy",crate::lang::t("Copy photo","Копировать фото")).clicked(){copy_photo=Some(popup_mid);ui.close();}
 if (!m.photo||(!m.text.is_empty()&&m.text!=crate::lang::t("Photo","Фотография")&&m.text!=crate::lang::t("File","Файл"))) && row(ui, "copy", if m.photo{crate::lang::t("Copy caption","Копировать подпись")}else{crate::lang::t("Copy","Копировать")}).clicked() {
                                                     ctx.copy_text(m.text.clone());
@@ -738,7 +783,13 @@ if day.is_empty()&&!self.account.browser.busy() {
         }
         if let Some(target) = destination {
             match target {
+                links::Target::Post(name, mid) if !demo => {
+                    self.account.post = Some((name.clone(), mid));
+                    self.account.resolve = Some(name);
+                    ctx.request_repaint();
+                }
                 links::Target::Chat(name) if !demo => {
+                    self.account.post = None;
                     self.account.resolve = Some(name);
                     ctx.request_repaint();
                 }
@@ -798,23 +849,51 @@ if day.is_empty()&&!self.account.browser.busy() {
             self.open_photo(id, mid);
         }
         if let Some(mid) = reply {
+            if self
+                .account
+                .drafts
+                .get(&id)
+                .is_some_and(|d| d.edit.is_some())
+            {
+                self.account.finish_edit(id);
+            }
+            ctx.memory_mut(|m| m.request_focus(Id::new(("compose", id))));
             let d = self.account.drafts.entry(id).or_default();
             d.reply = Some(mid);
             d.edit = None;
         }
         if let Some((mid, text)) = edit {
-            self.account.drafts.insert(
-                id,
-                Draft {
-                    edit: Some(mid),
-                    text,
-                    ..Default::default()
-                },
-            );
+            self.account.begin_edit(id, mid, text);
+            ctx.memory_mut(|m| m.request_focus(Id::new(("editing", id, mid))));
         }
     }
 
     fn composer(&mut self, ui: &mut Ui, id: i64, channel: bool) {
+        let active_edit = self.account.drafts.get(&id).and_then(|d| d.edit);
+        if active_edit.is_none()
+            && !self.settings
+            && self.account.profile.is_none()
+            && self.account.find.is_none()
+            && self.pending.is_none()
+            && self
+                .account
+                .drafts
+                .get(&id)
+                .is_none_or(|d| d.text.is_empty() && d.file.is_none() && d.reply.is_none())
+            && ui.memory(|m| m.has_focus(Id::new(("compose", id))))
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp))
+            && let Some(m) = self.account.messages.get(&id).and_then(|rows| {
+                rows.iter()
+                    .rev()
+                    .find(|m| m.own && !m.deleted && m.retainable && !m.text.is_empty())
+            })
+        {
+            let mid = m.id;
+            let text = m.text.clone();
+            self.account.begin_edit(id, mid, text);
+            ui.memory_mut(|mem| mem.request_focus(Id::new(("editing", id, mid))));
+        }
+        let mut cancel_edit = false;
         let draft = self.account.drafts.entry(id).or_default();
         let busy = matches!(self.pending, Some(Request::Send(..)));
         let mut submit = false;
@@ -826,40 +905,59 @@ if day.is_empty()&&!self.account.browser.busy() {
             draft.file = Some(f);
         }
         ui.add_enabled_ui(!busy, |ui| {
-            if draft.reply.is_some() || draft.edit.is_some() || draft.file.is_some() {
-                ui.horizontal(|ui| {
-                    if icon(ui, "close", crate::lang::t("Cancel", "Отменить"), false) {
-                        if draft.edit.is_some() {
-                            draft.text.clear();
-                        }
-                        draft.file = None;
-                        draft.reply = None;
-                        draft.edit = None;
-                    }
-                    if draft.edit.is_some() {
-                        ui.label(crate::lang::t("Editing message", "Изменение сообщения"));
-                    }
-                    if let Some(mid) = draft.reply {
-                        let text = self
-                            .account
-                            .messages
-                            .get(&id)
+            let accent = self.prefs.accent();
+            if let Some(mid) = draft.edit.or(draft.reply) {
+                let original = self
+                    .account
+                    .messages
+                    .get(&id)
+                    .and_then(|v| v.iter().find(|m| m.id == mid))
+                    .or_else(|| {
+                        self.account
+                            .browser
+                            .rows()
                             .and_then(|v| v.iter().find(|m| m.id == mid))
-                            .map(|m| links::preview(&m.text, &m.entities))
-                            .unwrap_or_default();
-                        ui.label(crate::localized!(
-                            "Reply  ·  {}",
-                            "Ответ  ·  {}",
-                            snippet(&text, 28)
-                        ));
+                    });
+                let body = original
+                    .map(|m| links::preview(&m.text, &m.entities))
+                    .unwrap_or_else(|| format!("#{mid}"));
+                let title = if draft.edit.is_some() {
+                    lang::t("Editing message", "Редактирование").to_owned()
+                } else if let Some(m) = original
+                    && !m.sender.is_empty()
+                {
+                    format!("{} · {}", lang::t("Reply", "Ответ"), m.sender)
+                } else {
+                    lang::t("Reply", "Ответ").to_owned()
+                };
+                if drafts::strip(
+                    ui,
+                    if draft.edit.is_some() {
+                        "edit"
+                    } else {
+                        "reply"
+                    },
+                    &title,
+                    &body,
+                    accent,
+                ) {
+                    if draft.edit.is_some() {
+                        cancel_edit = true;
+                    } else {
+                        draft.reply = None;
                     }
-                    if let Some(f) = &draft.file {
-                        ui.label(snippet(
-                            &f.file_name().unwrap_or_default().to_string_lossy(),
-                            34,
-                        ));
-                    }
-                });
+                }
+            }
+            if let Some(f) = &draft.file
+                && drafts::strip(
+                    ui,
+                    "file",
+                    lang::t("Attachment", "Вложение"),
+                    &f.file_name().unwrap_or_default().to_string_lossy(),
+                    accent,
+                )
+            {
+                draft.file = None;
             }
             Frame::NONE
                 .corner_radius(self.prefs.curve.min(11))
@@ -868,6 +966,7 @@ if day.is_empty()&&!self.account.browser.busy() {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if self.prefs.show_attach
+                            && draft.edit.is_none()
                             && icon(
                                 ui,
                                 "plus",
@@ -880,7 +979,10 @@ if day.is_empty()&&!self.account.browser.busy() {
                             draft.file = Some(path);
                         }
                         let w = ui.available_width() - 54.;
-                        let editor = Id::new(("compose", id));
+                        let editor = draft.edit.map_or_else(
+                            || Id::new(("compose", id)),
+                            |mid| Id::new(("editing", id, mid)),
+                        );
                         let enter = ui.memory(|m| m.has_focus(editor))
                             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
                         ScrollArea::vertical()
@@ -928,19 +1030,43 @@ if day.is_empty()&&!self.account.browser.busy() {
                             && draft.edit.is_none()
                             && draft.valid()
                         {
-                            response.context_menu(|ui| {
-                                for (secs, caption) in [
-                                    (0, crate::lang::t("Silent", "Без звука")),
-                                    (60, crate::lang::t("In a minute", "Через минуту")),
-                                    (900, crate::lang::t("In 15 minutes", "Через 15 минут")),
-                                    (3600, crate::lang::t("In an hour", "Через час")),
-                                ] {
-                                    if ui.button(caption).clicked() {
-                                        delayed = Some(secs);
-                                        ui.close();
-                                    }
-                                }
-                            });
+                            Popup::context_menu(&response)
+                                .frame(Frame::NONE)
+                                .show(|ui| {
+                                    present::popup(
+                                        ui,
+                                        (
+                                            self.prefs.menu_color,
+                                            self.prefs.menu_alpha,
+                                            self.prefs.menu_blur,
+                                        ),
+                                        |ui| {
+                                            for (secs, caption) in [
+                                                (0, crate::lang::t("Silent", "Без звука")),
+                                                (60, crate::lang::t("In a minute", "Через минуту")),
+                                                (
+                                                    900,
+                                                    crate::lang::t(
+                                                        "In 15 minutes",
+                                                        "Через 15 минут",
+                                                    ),
+                                                ),
+                                                (3600, crate::lang::t("In an hour", "Через час")),
+                                            ] {
+                                                if message_menu::row(
+                                                    ui,
+                                                    if secs == 0 { "muted" } else { "clock" },
+                                                    caption,
+                                                )
+                                                .clicked()
+                                                {
+                                                    delayed = Some(secs);
+                                                    ui.close();
+                                                }
+                                            }
+                                        },
+                                    )
+                                });
                         }
                         draft.delay = delayed.unwrap_or(0);
                         draft.silent_once = delayed == Some(0);
@@ -959,7 +1085,10 @@ if day.is_empty()&&!self.account.browser.busy() {
                     });
                 });
         });
-        if submit {
+        if cancel_edit {
+            self.account.finish_edit(id);
+            ui.memory_mut(|mem| mem.request_focus(Id::new(("compose", id))));
+        } else if submit {
             self.send(id);
         }
     }
