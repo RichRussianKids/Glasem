@@ -354,6 +354,12 @@ if message_menu::row(
             TopBottomPanel::bottom("selection")
                 .frame(Frame::NONE.inner_margin(14))
                 .show(ctx, |ui| self.account.tools.bar(ui));
+            if std::mem::take(&mut self.account.tools.hide_batch) {
+                self.account
+                    .hidden
+                    .extend(self.account.tools.selected.keys().map(|mid| (id, *mid)));
+                self.account.tools.clear_selection();
+            }
         } else if chat.writable() {
             TopBottomPanel::bottom("compose")
                 .show_separator_line(false)
@@ -635,7 +641,7 @@ if let Some((mid,t))=flash && group.iter().any(|b|b.id==mid) && t.elapsed().as_s
 ui.painter().rect_stroke(body.response.rect.expand(2.),12,Stroke::new(1.5_f32,self.prefs.accent().gamma_multiply((1.-t.elapsed().as_secs_f32()/1.6).max(0.))),StrokeKind::Outside);ctx.request_repaint();}
 
                                 if group.iter().any(|b|self.account.tools.selected.contains_key(&b.id)){ui.painter().rect_stroke(body.response.rect.expand(2.),12,Stroke::new(1.5_f32,self.prefs.accent()),StrokeKind::Outside);}
-if bubble_response.clicked()&&!self.account.tools.selected.is_empty(){if let Some(b)=group.iter().find(|b|b.id==hovered_mid&&b.retainable&&!b.deleted&&b.id>0){self.account.tools.toggle(b.id,&b.text);}}else if bubble_response.clicked() {
+if bubble_response.clicked()&&!self.account.tools.selected.is_empty(){if let Some(b)=group.iter().find(|b|b.id==hovered_mid&&b.retainable&&!b.deleted&&b.id>0){self.account.tools.toggle_row(b);}}else if bubble_response.clicked() {
                                     if quoted.is_some(){jump=quoted;}else if let Some(g)=&m.gift{self.account.gifts=Some(gifts::Gallery::one(*g.clone()));}else if hovered_file{download=Some((m.id,m.filename.clone().unwrap_or_default()));}else if hovered_photo{photo=Some(hovered_mid);
                                     } else if hovered_link.is_some() {
                                         destination = hovered_link;
@@ -687,7 +693,8 @@ if !m.reactions.is_empty()
                                                     }
                                                     ui.separator();
                                                 }
-                                                if !demo&&let Some(b)=group.iter().find(|b|b.id==popup_mid&&b.retainable&&!b.deleted&&b.id>0)&&row(ui,"copy",if self.account.tools.selected.contains_key(&popup_mid){lang::t("Deselect","Снять выделение")}else{lang::t("Select","Выбрать")}).clicked(){self.account.tools.toggle(b.id,&b.text);ui.close();}
+                                                if !demo&&let Some(b)=group.iter().find(|b|b.id==popup_mid&&b.retainable&&!b.deleted&&b.id>0)&&row(ui,"copy",if self.account.tools.selected.contains_key(&popup_mid){lang::t("Deselect","Снять выделение")}else{lang::t("Select","Выбрать")}).clicked(){self.account.tools.toggle_row(b);ui.close();}
+if !demo&&group.iter().any(|b|b.id==popup_mid&&b.own&&!b.deleted&&b.id>0)&&row(ui,"clear",lang::t("Delete message","Удалить сообщение")).clicked(){self.account.tools.panel=Some(suite::Panel::Delete(vec![popup_mid]));ui.close();}
 if !m.deleted && chat.writable() && row(ui, "reply", crate::lang::t("Reply","Ответить")).clicked() {
                                                     reply = Some(m.id);
                                                     ui.close();

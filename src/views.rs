@@ -33,7 +33,15 @@ impl Glasem {
             let c = r.left_center();
             // Layered windows pass zero-alpha pixels through to other apps.
             // Keep the title drag target hittable without tinting the panel gaps.
-            ui.painter().rect_filled(r, 0, Color32::from_black_alpha(1));
+            if matches!(self.account.stage, Stage::Demo | Stage::Chats) {
+                let mid = r.right_center() - vec2(30., 0.);
+                ui.painter().line_segment(
+                    [mid - vec2(11., 0.), mid + vec2(11., 0.)],
+                    Stroke::new(3_f32, white(105)),
+                );
+            } else {
+                ui.painter().rect_filled(r, 0, Color32::from_black_alpha(1));
+            }
             if !matches!(self.account.stage, Stage::Chats | Stage::Demo) {
                 gem(ui.painter(), c + vec2(19., 0.), 15.);
                 label(
@@ -62,8 +70,8 @@ impl Glasem {
             if self.pending.is_some() {
                 ui.painter().line_segment(
                     [
-                        r.right_center() - vec2(23., 0.),
-                        r.right_center() - vec2(13., 0.),
+                        r.right_center() - vec2(35., 0.),
+                        r.right_center() - vec2(25., 0.),
                     ],
                     Stroke::new(2_f32, self.prefs.accent()),
                 );

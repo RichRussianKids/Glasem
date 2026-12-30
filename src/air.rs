@@ -408,7 +408,7 @@ impl Acrylic {
         true
     }
 }
-fn regions(panels: &[Rect], corner: f32, scale: f32) -> Vec<[i32; 5]> {
+pub fn regions(panels: &[Rect], corner: f32, scale: f32) -> Vec<[i32; 5]> {
     panels
         .iter()
         .filter(|r| r.is_positive())
@@ -424,10 +424,9 @@ fn regions(panels: &[Rect], corner: f32, scale: f32) -> Vec<[i32; 5]> {
         })
         .collect()
 }
-fn clip(hwnd: Handle, regions: &[[i32; 5]]) -> bool {
+pub fn clip(hwnd: Handle, regions: &[[i32; 5]]) -> bool {
     use windows_sys::Win32::Graphics::Gdi::*;
-    // Only the auxiliary blur window is clipped. Windows owns the combined
-    // region after SetWindowRgn succeeds. The foreground stays antialiased.
+    // Windows owns the combined region after SetWindowRgn succeeds.
     unsafe {
         let union = CreateRectRgn(0, 0, 0, 0);
         if union.is_null() {

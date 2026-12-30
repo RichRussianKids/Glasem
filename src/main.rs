@@ -753,6 +753,7 @@ impl Glasem {
                         .is_some_and(|chat| archive::Archive::matches(chat, scope))
                     {
                         self.account.browser.remove(&ids);
+                        self.account.tools.remove_ids(&ids);
                     }
                     self.account
                         .archive
@@ -1136,6 +1137,7 @@ impl eframe::App for Glasem {
         if self.account.viewer.is_some() {
             self.system_blur
                 .update(frame, &[], 0, 0., ctx.pixels_per_point());
+            present::shape(ctx, frame, &[], Rect::NOTHING, None, 0.);
             self.photo_view(ctx);
             present::schedule(ctx, frame, ctx.content_rect());
             return;
@@ -1208,7 +1210,7 @@ impl eframe::App for Glasem {
         let p = ctx.layer_painter(LayerId::background());
         let split = matches!(self.account.stage, Stage::Demo | Stage::Chats);
         self.glass.background(ctx, &self.prefs, self.acrylic, split);
-        let controls = Rect::from_min_size(rect.right_top() - vec2(235., 0.), vec2(235., 38.));
+        let controls = Rect::from_min_size(rect.right_top() - vec2(281., 0.), vec2(281., 38.));
         p.rect_filled(
             controls,
             12,
@@ -1224,7 +1226,7 @@ impl eframe::App for Glasem {
                 && !self.settings
                 && self.account.viewer.is_none()
             {
-                self.account.tools.selected.clear();
+                self.account.tools.clear_selection();
             } else if self.account.dial.is_some() {
                 self.account.dial = None;
             } else if self.account.profile.is_some() {
@@ -1247,12 +1249,14 @@ impl eframe::App for Glasem {
         {
             p.sink.pause();
         }
+        let mut player_rect = None;
         if let Some(player) = &self.account.player {
             let mut stop = player.sink.empty();
             TopBottomPanel::top("player")
                 .frame(Frame::NONE.fill(tint(16, 23, 36, 232)).inner_margin(6))
                 .show(ctx, |ui| {
                     stop |= player.bar(ui, self.account.call.is_none());
+                    player_rect = Some(ui.max_rect().expand(6.));
                 });
             if stop {
                 self.account.player = None;
@@ -1345,6 +1349,14 @@ impl eframe::App for Glasem {
             )
         };
         self.emoji.paint(ctx);
+        present::shape(
+            ctx,
+            frame,
+            if split { &panels } else { &[] },
+            controls,
+            player_rect,
+            self.prefs.curve.min(40) as f32,
+        );
         present::schedule(ctx, frame, rect);
         if split {
             return;

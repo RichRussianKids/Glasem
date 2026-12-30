@@ -24,7 +24,7 @@ pub struct Archive {
     records: VecDeque<Record>,
     dirty: bool,
 }
-fn channel(chat: i64) -> Option<i64> {
+pub fn channel(chat: i64) -> Option<i64> {
     PeerId::from_bot_api_dialog_id(chat)
         .filter(|p| p.kind() == PeerKind::Channel)
         .and_then(|p| p.bare_id())

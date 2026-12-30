@@ -7,6 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub struct Tools {
+    mine: BTreeSet<i32>,
+    pub hide_batch: bool,
+    queue_query: String,
+    shift: Option<(i32, String)>,
     pub minutes: u32,
     pub selected: BTreeMap<i32, String>,
     pub panel: Option<Panel>,
@@ -14,6 +18,7 @@ pub struct Tools {
     filter: String,
 }
 pub enum Panel {
+    Delete(Vec<i32>),
     Poll(Poll),
     Queue(Vec<Item>, Option<(i32, bool)>),
     Save,
@@ -32,6 +37,8 @@ pub struct Item {
     text: String,
 }
 pub enum Job {
+    Delete(Vec<i32>),
+    Move(i32, i32),
     Poll(Poll, bool),
     Save(Vec<i32>),
     List,
@@ -39,6 +46,9 @@ pub enum Job {
     Forward(i64, Vec<i32>),
 }
 pub enum Reply {
+    Deleted(Vec<i32>),
+    Moved(i32, i32),
+    Partial(Vec<i32>),
     Published,
     Queue(Vec<Item>),
     Updated(i32),
@@ -116,6 +126,54 @@ pub async fn execute(
     use tl::enums::messages::Messages;
     use tl::functions::messages as rpc;
     let reply = match job {
+        Job::Move(mid, when) => {
+            ensure!(
+                valid_time(i64::from(when), chrono::Utc::now().timestamp()),
+                t("Choose a future time", "Выберите время в будущем")
+            );
+            client
+                .invoke(&rpc::EditMessage {
+                    no_webpage: false,
+                    invert_media: false,
+                    peer: peer.into(),
+                    id: mid,
+                    message: None,
+                    media: None,
+                    reply_markup: None,
+                    entities: None,
+                    schedule_date: Some(when),
+                    schedule_repeat_period: None,
+                    quick_reply_shortcut_id: None,
+                    rich_message: None,
+                })
+                .await?;
+            Reply::Moved(mid, when)
+        }
+        Job::Delete(ids) => {
+            ensure!(
+                (1..=100).contains(&ids.len())
+                    && ids.iter().all(|i| *i > 0)
+                    && ids.windows(2).all(|p| p[0] < p[1]),
+                "Invalid selection"
+            );
+            let rows = client.get_messages_by_id(peer, &ids).await?;
+            ensure!(
+                rows.len() == ids.len()
+                    && rows
+                        .iter()
+                        .zip(&ids)
+                        .all(|(m, i)| m.as_ref().is_some_and(|m| m.peer_id() == peer.id
+                            && m.id() == *i
+                            && m.outgoing()
+                            && matches!(&m.raw, tl::enums::Message::Message(_)))),
+                t(
+                    "Can only delete your own available messages in this chat.",
+                    "Можно удалить только свои доступные сообщения в этом чате."
+                )
+            );
+            client.delete_messages(peer, &ids).await?;
+            Reply::Deleted(ids)
+        }
         Job::Poll(p, silent) => {
             ensure!(p.valid(), "Invalid poll");
             client
@@ -182,19 +240,19 @@ pub async fn execute(
                 .ok_or_else(|| {
                     anyhow::anyhow!(t("Saved Messages unavailable", "Нет доступа к Избранному"))
                 })?;
-            client.forward_messages(me, &ids, peer).await?;
-            Reply::Forwarded
+            let result = client.forward_messages(me, &ids, peer).await?;
+            forward_result(&ids, &result)
         }
         Job::Forward(_, ids) => {
             ensure!((1..=100).contains(&ids.len()), "Invalid selection");
-            client
+            let result = client
                 .forward_messages(
                     dest.ok_or_else(|| anyhow::anyhow!("Unknown destination"))?,
                     &ids,
                     peer,
                 )
                 .await?;
-            Reply::Forwarded
+            forward_result(&ids, &result)
         }
     };
     Ok(Event::Tools(id, reply))
@@ -277,7 +335,54 @@ pub async fn album(client: Client, peer: PeerRef, d: &Draft, silent: bool) -> Re
         .await?;
     Ok(())
 }
+fn forward_result<T>(ids: &[i32], result: &[Option<T>]) -> Reply {
+    let failed = ids
+        .iter()
+        .enumerate()
+        .filter_map(|(n, id)| {
+            result
+                .get(n)
+                .and_then(Option::as_ref)
+                .is_none()
+                .then_some(*id)
+        })
+        .collect::<Vec<_>>();
+    if failed.is_empty() {
+        Reply::Forwarded
+    } else {
+        Reply::Partial(failed)
+    }
+}
+fn valid_time(time: i64, now: i64) -> bool {
+    (60..=365 * 86400).contains(&(time - now)) && i32::try_from(time).is_ok()
+}
+fn parse_time(input: &str) -> Option<i32> {
+    let date = chrono::NaiveDateTime::parse_from_str(input.trim(), "%Y-%m-%d %H:%M")
+        .ok()?
+        .and_local_timezone(chrono::Local)
+        .single()?
+        .timestamp();
+    valid_time(date, chrono::Utc::now().timestamp()).then_some(date as i32)
+}
 impl Tools {
+    pub fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.mine.clear();
+    }
+    pub fn remove_ids(&mut self, ids: &[i32]) {
+        for mid in ids {
+            self.selected.remove(mid);
+            self.mine.remove(mid);
+        }
+    }
+    pub fn toggle_row(&mut self, b: &Bubble) {
+        self.toggle(b.id, &b.text);
+        if b.own && self.selected.contains_key(&b.id) {
+            self.mine.insert(b.id);
+        } else {
+            self.mine.remove(&b.id);
+        }
+    }
     pub fn toggle(&mut self, mid: i32, text: &str) {
         if self.selected.remove(&mid).is_none() && self.selected.len() < 100 {
             self.selected.insert(mid, text.to_owned());
@@ -296,6 +401,17 @@ impl Tools {
                 t("Selected", "Выбрано"),
                 self.selected.len()
             ));
+            if self.selected.keys().all(|k| self.mine.contains(k))
+                && ui.button(t("Delete", "Удалить")).clicked()
+            {
+                self.panel = Some(Panel::Delete(self.selected.keys().copied().collect()));
+            }
+            if ui
+                .button(t("Hide until restart", "Скрыть до перезапуска"))
+                .clicked()
+            {
+                self.hide_batch = true;
+            }
             if ui.button(t("Forward", "Переслать")).clicked() {
                 self.panel = Some(Panel::Forward);
                 self.filter.clear();
@@ -315,10 +431,10 @@ impl Tools {
                         .collect::<Vec<_>>()
                         .join("\n\n"),
                 );
-                self.selected.clear();
+                self.clear_selection();
             }
             if ui.button(t("Cancel", "Отмена")).clicked() {
-                self.selected.clear();
+                self.clear_selection();
             }
         });
     }
@@ -330,7 +446,42 @@ impl Glasem {
         }
         let tools = &mut self.account.tools;
         match reply {
-            Reply::Queue(list) => tools.panel = Some(Panel::Queue(list, None)),
+            Reply::Queue(list) => {
+                tools.queue_query.clear();
+                tools.shift = None;
+                tools.panel = Some(Panel::Queue(list, None));
+            }
+            Reply::Partial(ids) => {
+                tools.selected.retain(|i, _| ids.contains(i));
+                tools.mine.retain(|i| ids.contains(i));
+                tools.panel = None;
+                self.error=t("Some forwards were not confirmed. Check the destination before retrying the remaining selection.","Часть пересылок не подтверждена. Перед повтором проверьте чат назначения.").into();
+            }
+            Reply::Deleted(ids) => {
+                tools.panel = None;
+                tools.remove_ids(&ids);
+                self.account.browser.remove(&ids);
+                self.account
+                    .archive
+                    .remove(archive::channel(id), &ids, self.prefs.keep_deleted);
+                if let Some(rows) = self.account.messages.get_mut(&id) {
+                    rows.retain(|m| !ids.contains(&m.id));
+                    self.account
+                        .archive
+                        .decorate(id, rows, self.account.exhausted);
+                }
+                self.refresh();
+            }
+            Reply::Moved(mid, date) => {
+                tools.shift = None;
+                if let Some(Panel::Queue(items, confirm)) = &mut tools.panel {
+                    *confirm = None;
+                    if let Some(item) = items.iter_mut().find(|r| r.id == mid) {
+                        item.date = date;
+                    }
+                    items.sort_by_key(|r| r.date);
+                }
+            }
             Reply::Updated(mid) => {
                 if let Some(Panel::Queue(items, confirm)) = &mut tools.panel {
                     items.retain(|i| i.id != mid);
@@ -340,7 +491,7 @@ impl Glasem {
             }
             Reply::Published | Reply::Forwarded => {
                 if matches!(reply, Reply::Forwarded) {
-                    tools.selected.clear();
+                    tools.clear_selection();
                 }
                 tools.panel = None;
                 self.account.notice = Some((Instant::now(), t("Sent", "Отправлено")));
@@ -374,7 +525,7 @@ impl Glasem {
                 ui.add_enabled_ui(!busy, |ui| {
                     ui.horizontal(|ui| {
                         ui.heading(match panel {
-                            Panel::Queue(..) => t("Scheduled messages", "Отложенные сообщения"),
+                            Panel::Delete(_)=>t("Delete messages","Удаление сообщений"),Panel::Queue(..) => t("Scheduled messages", "Отложенные сообщения"),
                             Panel::Poll(_) => t("Anonymous poll", "Анонимный опрос"),
                             Panel::Save => t("Saved Messages", "Избранное"),
                             Panel::Forward => t("Forward to", "Переслать в"),
@@ -390,7 +541,12 @@ impl Glasem {
                         .id_salt("tools")
                         .max_height(ctx.content_rect().height() * 0.62)
                         .show(ui, |ui| match panel {
-                            Panel::Poll(p) => {
+                            Panel::Delete(ids)=>{
+ui.label(format!("{} · {}",t("Your messages","Ваши сообщения"),ids.len()));
+ui.label(t("Delete for everyone in this chat? This cannot be undone. Local history follows your AyuGram settings.","Удалить у всех в этом чате? Отменить нельзя. Локальная история сохраняется по настройкам AyuGram."));
+if ui.button(RichText::new(t("Delete for everyone","Удалить у всех")).color(Color32::LIGHT_RED)).clicked(){job=Some(Job::Delete(ids.clone()));}
+}
+Panel::Poll(p) => {
                                 ui.add(
                                     TextEdit::singleline(&mut p.question)
                                         .desired_width(f32::INFINITY)
@@ -474,7 +630,8 @@ impl Glasem {
                                 if items.is_empty() {
                                     ui.weak(t("Nothing scheduled", "Нет отложенных сообщений"));
                                 }
-                                for item in items {
+                                ui.add(TextEdit::singleline(&mut tools.queue_query).hint_text(t("Search scheduled messages","Поиск в очереди")).desired_width(f32::INFINITY));let query=tools.queue_query.trim().to_lowercase();
+for item in items.iter().filter(|item|item.text.to_lowercase().contains(&query)) {
                                     if let Some(date) =
                                         chrono::DateTime::from_timestamp(item.date.into(), 0)
                                     {
@@ -490,7 +647,13 @@ impl Glasem {
                                     } else {
                                         &item.text
                                     });
-                                    ui.horizontal(|ui| {
+                                    if let Some((mid,date))=&mut tools.shift&&*mid==item.id{
+ui.small(t("Local time · YYYY-MM-DD HH:MM","Местное время · ГГГГ-ММ-ДД ЧЧ:ММ"));
+ui.text_edit_singleline(date);
+let when=parse_time(date);
+if let Some(timestamp)=when{if ui.button(t("Save time","Сохранить время")).clicked(){job=Some(Job::Move(item.id,timestamp));}}else{ui.weak(t("Choose a time 1 minute to 365 days ahead.","Выберите время от 1 минуты до 365 дней вперёд."));}
+if ui.button(t("Cancel","Отмена")).clicked(){tools.shift=None;}
+}else{ui.horizontal_wrapped(|ui| {
                                         if let Some((mid, send)) = *confirm
                                             && mid == item.id
                                         {
@@ -514,11 +677,12 @@ impl Glasem {
                                             {
                                                 *confirm = Some((item.id, true));
                                             }
-                                            if ui.button(t("Delete", "Удалить")).clicked() {
+                                            if ui.button(t("Reschedule","Перенести")).clicked()&&let Some(d)=chrono::DateTime::from_timestamp(item.date.into(),0){tools.shift=Some((item.id,d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()));*confirm=None;}
+if ui.button(t("Delete", "Удалить")).clicked() {
                                                 *confirm = Some((item.id, false));
                                             }
                                         }
-                                    });
+                                    });}
                                     ui.separator();
                                 }
                             }
@@ -607,6 +771,63 @@ pub fn paste(d: &mut Draft) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn partial_forwards_keep_unconfirmed_ids() {
+        assert!(matches!(
+            forward_result(&[1, 2], &[Some(1), Some(2)]),
+            Reply::Forwarded
+        ));
+        assert!(
+            matches!(forward_result(&[1,2,3],&[Some(1),None]),Reply::Partial(ids) if ids==vec![2,3])
+        );
+    }
+    #[test]
+    fn reschedule_boundaries_and_sort() {
+        assert!(!valid_time(159, 100));
+        assert!(valid_time(160, 100));
+        assert!(!valid_time(366 * 86400, 0));
+        assert!(parse_time("2030-13-40 01:22").is_none());
+        let mut app = test_app();
+        app.account.selected = Some(5);
+        app.finish_tools(
+            5,
+            Reply::Queue(vec![
+                Item {
+                    id: 1,
+                    date: 1,
+                    text: "a".into(),
+                },
+                Item {
+                    id: 2,
+                    date: 2,
+                    text: "b".into(),
+                },
+            ]),
+        );
+        app.finish_tools(5, Reply::Moved(1, 3));
+        assert!(
+            matches!(&app.account.tools.panel,Some(Panel::Queue(items,None)) if items[0].id==2&&items[1].date==3)
+        );
+    }
+    #[test]
+    fn ownership_follows_selection() {
+        let mut tools = Tools::default();
+        let mut b = Bubble {
+            id: 1,
+            own: true,
+            ..Default::default()
+        };
+        tools.toggle_row(&b);
+        assert!(tools.mine.contains(&1));
+        b.id = 2;
+        b.own = false;
+        tools.toggle_row(&b);
+        assert!(!tools.mine.contains(&2));
+        tools.remove_ids(&[1]);
+        assert!(tools.mine.is_empty());
+        tools.clear_selection();
+        assert!(tools.selected.is_empty());
+    }
     #[test]
     fn polls_trim_validate_and_preserve_flags() {
         let mut p = Poll {

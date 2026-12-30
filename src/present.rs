@@ -183,12 +183,75 @@ unsafe extern "system" fn after_swap(
         DefSubclassProc(h, msg, w, l)
     }
 }
+thread_local! {static MASK:RefCell<(isize,Vec<[i32;5]>)>=const{RefCell::new((0,Vec::new()))};}
+pub fn shape(
+    ctx: &Context,
+    frame: &eframe::Frame,
+    panels: &[Rect],
+    controls: Rect,
+    player: Option<Rect>,
+    corner: f32,
+) {
+    let Ok(handle) = frame.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(win) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = win.hwnd.get();
+    let scale = ctx.pixels_per_point();
+    let mut mask = crate::air::regions(panels, corner, scale);
+    if !mask.is_empty() {
+        mask.extend(crate::air::regions(&[controls], 12., scale));
+        if std::env::args().any(|a| a == "--demo") {
+            mask.extend(crate::air::regions(
+                &[Rect::from_center_size(pos2(47., 19.), vec2(72., 23.))],
+                10.,
+                scale,
+            ));
+        }
+        if let Some(r) = player {
+            mask.extend(crate::air::regions(&[r], 0., scale));
+        }
+        let overlays = ctx.memory(|m| {
+            m.areas()
+                .visible_layer_ids()
+                .into_iter()
+                .filter(|layer| layer.order != Order::Background)
+                .filter_map(|layer| m.area_rect(layer.id))
+                .map(|r| r.expand(1.).intersect(ctx.content_rect()))
+                .filter(|r| {
+                    r.is_positive()
+                        && !panels
+                            .iter()
+                            .any(|panel| panel.shrink(corner).contains_rect(*r))
+                })
+                .collect::<Vec<_>>()
+        });
+        mask.extend(crate::air::regions(&overlays, 6., scale));
+        mask.sort_unstable();
+        mask.dedup();
+    }
+    let unchanged = MASK.with_borrow(|(prev, old)| *prev == hwnd && *old == mask);
+    if unchanged {
+        return;
+    }
+    let accepted = if mask.is_empty() {
+        unsafe { SetWindowRgn(hwnd as HWND, null_mut(), 1) != 0 }
+    } else {
+        crate::air::clip(hwnd as HWND, &mask)
+    };
+    if accepted {
+        MASK.with_borrow_mut(|m| *m = (hwnd, mask));
+    }
+}
 pub fn reset(frame: &eframe::Frame) {
     if let Ok(handle) = frame.window_handle()
         && let RawWindowHandle::Win32(win) = handle.as_raw()
     {
         let h = win.hwnd.get() as HWND;
         SURFACE.with_borrow_mut(|s| *s = None);
+        MASK.with_borrow_mut(|m| m.0 = 0);
         unsafe {
             let style = GetWindowLongW(h, GWL_EXSTYLE);
             SetWindowLongW(h, GWL_EXSTYLE, style & !(WS_EX_LAYERED as i32));
