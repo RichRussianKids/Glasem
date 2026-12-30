@@ -84,6 +84,7 @@ pub struct Settings {
     pub avatar_radius: u8,
     pub opacity: u8,
     pub ghost: bool,
+    pub ghost_chats: std::collections::BTreeSet<i64>,
     pub keep_deleted: bool,
     pub keep_edits: bool,
     pub silent: Silent,
@@ -134,6 +135,7 @@ impl Default for Settings {
             avatar_radius: 22,
             opacity: 40,
             ghost: false,
+            ghost_chats: Default::default(),
             keep_deleted: false,
             keep_edits: false,
             silent: Silent::default(),
@@ -228,6 +230,8 @@ pub struct Bubble {
 }
 #[derive(Default, Clone)]
 pub struct Draft {
+    pub photos: Vec<PathBuf>,
+    pub pasted: Option<std::sync::Arc<Vec<u8>>>,
     pub delay: u32,
     pub silent_once: bool,
     pub text: String,
@@ -236,12 +240,23 @@ pub struct Draft {
     pub file: Option<PathBuf>,
 }
 impl Draft {
+    pub fn has_attachment(&self) -> bool {
+        self.file.is_some() || !self.photos.is_empty() || self.pasted.is_some()
+    }
+    pub fn detach(&mut self) {
+        self.file = None;
+        self.photos.clear();
+        self.pasted = None;
+    }
     pub fn valid(&self) -> bool {
-        (!self.text.trim().is_empty() || self.file.is_some())
-            && self.text.encode_utf16().count() <= if self.file.is_some() { 1024 } else { 4096 }
+        (!self.text.trim().is_empty() || self.has_attachment())
+            && self.text.encode_utf16().count() <= if self.has_attachment() { 1024 } else { 4096 }
     }
 }
 impl Settings {
+    pub fn ghost_for(&self, id: i64) -> bool {
+        self.ghost || self.ghost_chats.contains(&id)
+    }
     pub fn accent(&self) -> eframe::egui::Color32 {
         let [r, g, b] = self.accent_rgb;
         eframe::egui::Color32::from_rgba_unmultiplied(

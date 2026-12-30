@@ -389,7 +389,15 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                     if self.prefs.offline&&self.prefs.ghost&&self.account.stage==Stage::Chats{let _=self.link.tx.send(Request::Offline);}
                     save=true;
                 }
-                save|=ui.checkbox(&mut self.prefs.mark_after_send,crate::lang::t("Mark as read after sending, even in ghost mode","Отмечать прочитанным после отправки даже в режиме призрака")).changed();
+                if !self.prefs.ghost_chats.is_empty(){
+ui.collapsing(format!("{} · {}",crate::lang::t("Always hide reads","Всегда скрывать прочтение"),self.prefs.ghost_chats.len()),|ui|{
+self.prefs.ghost_chats.retain(|id|{
+let name=self.account.chats.iter().find(|c|c.id==*id).map_or_else(||id.to_string(),|c|c.name.clone());
+let remove=ui.horizontal(|ui|{let r=ui.button(crate::lang::t("Remove","Убрать")).clicked();ui.label(name);r}).inner;
+save|=remove;!remove
+});});
+}
+save|=ui.checkbox(&mut self.prefs.mark_after_send,crate::lang::t("Mark as read after sending, even in ghost mode","Отмечать прочитанным после отправки даже в режиме призрака")).changed();
                 ui.label(
                     RichText::new(
                         crate::lang::t("Keep chats unread. You may still appear online.","Не отмечать чаты прочитанными. Статус «в сети» может быть виден."),
@@ -715,7 +723,7 @@ let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,crate::lang::t("Keep de
                             .parked
                             .get(&chat.id)
                             .or_else(|| self.account.drafts.get(&chat.id))
-                        && (!d.text.trim().is_empty() || d.file.is_some())
+                        && (!d.text.trim().is_empty() || d.has_attachment())
                     {
                         let description = if d.text.trim().is_empty() {
                             lang::t("Attachment", "Вложение").into()

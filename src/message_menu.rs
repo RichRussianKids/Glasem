@@ -35,6 +35,8 @@ fn draw(response: &Response, kind: &str) {
             | "archive"
             | "user"
             | "phone"
+            | "photo"
+            | "file"
             | "folder"
             | "settings"
             | "ghost"

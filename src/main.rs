@@ -31,6 +31,7 @@ mod profile;
 mod reactions;
 mod settings;
 mod storage;
+mod suite;
 mod thread;
 mod updater;
 mod viewer;
@@ -118,6 +119,7 @@ enum Stage {
 }
 #[derive(Default)]
 struct Account {
+    tools: suite::Tools,
     journal: archive::Journal,
     post: Option<(String, i32)>,
     vault: drafts::Vault,
@@ -348,6 +350,9 @@ impl Glasem {
         if self.pending.is_some() {
             return;
         }
+        if self.account.selected != Some(id) {
+            self.account.tools = Default::default();
+        }
         self.account.selected = Some(id);
         self.account.browser = Default::default();
         self.account.viewer = None;
@@ -359,7 +364,7 @@ impl Glasem {
         self.account.exhausted = false;
         if self.account.stage == Stage::Demo {
             if let Some(chat) = self.account.chats.iter_mut().find(|c| c.id == id) {
-                if !self.prefs.ghost {
+                if !self.prefs.ghost_for(id) {
                     chat.unread = 0;
                 }
                 self.account.messages.entry(id).or_insert_with(|| {
@@ -376,7 +381,7 @@ impl Glasem {
             self.account.messages.clear();
             self.account.photos.clear();
             let jump = self.account.global.jump.is_some_and(|(peer, _)| peer == id);
-            self.request(Request::History(id, 0, !self.prefs.ghost && !jump));
+            self.request(Request::History(id, 0, !self.prefs.ghost_for(id) && !jump));
             if let Some((peer, mid)) = self.account.global.jump.take()
                 && peer == id
             {
@@ -417,6 +422,7 @@ impl Glasem {
             }
             match event {
                 Event::Global(q, page) => self.account.global.accept(q, page),
+                Event::Tools(id, result) => self.finish_tools(id, result),
                 Event::Managed(id, a) => self.managed(id, a),
                 Event::Reader(id, rows) => {
                     if let Some((c, v)) = &mut self.account.dialog.reader
@@ -672,6 +678,8 @@ impl Glasem {
                         self.error = e.to_string();
                     }
                     self.settings = false;
+                    self.prefs.ghost_chats.clear();
+                    self.save_prefs();
                     self.account = Account::default();
                     self.request(Request::Qr);
                 }
@@ -842,7 +850,7 @@ impl Glasem {
                                 .chats
                                 .iter()
                                 .any(|c| c.id == id && c.unread > 0)
-                                && !self.prefs.ghost
+                                && !self.prefs.ghost_for(id)
                                 && !self.account.browser.active()
                                 && self.account.find.is_none()
                                 && self.account.manual_unread != Some(id)
@@ -886,7 +894,10 @@ impl Glasem {
                 Event::Sent(id) => {
                     self.account.finish_edit(id);
                     self.checkpoint(None);
-                    if self.prefs.ghost && self.prefs.mark_after_send {
+                    if self.prefs.ghost
+                        && !self.prefs.ghost_chats.contains(&id)
+                        && self.prefs.mark_after_send
+                    {
                         self.request(Request::Mark(id, true));
                     } else {
                         self.refresh();
@@ -975,7 +986,7 @@ impl Glasem {
                     self.request(Request::History(
                         id,
                         0,
-                        !self.prefs.ghost
+                        !self.prefs.ghost_for(id)
                             && !self.account.browser.active()
                             && self.account.find.is_none()
                             && self.account.manual_unread != Some(id)
@@ -1020,7 +1031,7 @@ impl Glasem {
                 }
             } else {
                 let time = chrono::Local::now().format("%H:%M").to_string();
-                let text = if draft.file.is_some() {
+                let text = if draft.has_attachment() {
                     crate::localized!("File  {}", "Файл  {}", draft.text)
                 } else {
                     draft.text
@@ -1047,7 +1058,7 @@ impl Glasem {
             self.request(Request::Send(
                 id,
                 draft,
-                self.prefs.silent.enabled(self.prefs.ghost),
+                self.prefs.silent.enabled(self.prefs.ghost_for(id)),
                 self.prefs.no_webpage,
             ));
         }
@@ -1193,8 +1204,17 @@ impl eframe::App for Glasem {
             12,
             tint(12, 21, 34, if split { 194 } else { 236 }),
         );
-        if self.account.gifts.is_none() && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            if self.account.dial.is_some() {
+        if self.account.tools.panel.is_none()
+            && self.account.gifts.is_none()
+            && ctx.input(|i| i.key_pressed(Key::Escape))
+        {
+            if !self.account.tools.selected.is_empty()
+                && self.account.profile.is_none()
+                && !self.settings
+                && self.account.viewer.is_none()
+            {
+                self.account.tools.selected.clear();
+            } else if self.account.dial.is_some() {
                 self.account.dial = None;
             } else if self.account.profile.is_some() {
                 self.account.profile = None;
@@ -1264,6 +1284,7 @@ impl eframe::App for Glasem {
         self.checkpoint(Some(ctx));
         self.call_panel(ctx);
         self.message_panels(ctx);
+        self.tools_ui(ctx);
         links::confirmation(ctx);
         if let Some(g) = &mut self.account.gifts
             && (self.prefs.streamer || g.show(ctx, &mut self.account.picker, &self.link))

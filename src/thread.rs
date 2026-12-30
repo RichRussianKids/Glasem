@@ -141,6 +141,46 @@ impl Glasem {
                             self.prefs.menu_blur,
                         ),
                         |ui| {
+                            if !demo && chat.writable() {
+                                if message_menu::row(
+                                    ui,
+                                    "clock",
+                                    lang::t("Scheduled messages", "Отложенные сообщения"),
+                                )
+                                .clicked()
+                                {
+                                    self.request(Request::Tools(id, suite::Job::List));
+                                    ui.close();
+                                }
+                                if (chat.channel || chat.group)
+                                    && message_menu::row(
+                                        ui,
+                                        "edit",
+                                        lang::t("Create poll", "Создать опрос"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.account.tools.poll();
+                                    ui.close();
+                                }
+                            }
+                            if message_menu::row(
+                                ui,
+                                "ghost",
+                                if self.prefs.ghost_chats.contains(&id) {
+                                    lang::t("Remove chat ghost rule", "Снять правило призрака")
+                                } else {
+                                    lang::t("Always hide reads here", "Скрывать прочтение здесь")
+                                },
+                            )
+                            .clicked()
+                            {
+                                if !self.prefs.ghost_chats.remove(&id) {
+                                    self.prefs.ghost_chats.insert(id);
+                                }
+                                self.save_prefs();
+                                ui.close();
+                            }
                             if message_menu::row(
                                 ui,
                                 "archive",
@@ -296,7 +336,11 @@ impl Glasem {
                     .browser
                     .header(ui, id, &mut self.account.find, &self.link, demo);
             });
-        if chat.writable() {
+        if !self.account.tools.selected.is_empty() {
+            TopBottomPanel::bottom("selection")
+                .frame(Frame::NONE.inner_margin(14))
+                .show(ctx, |ui| self.account.tools.bar(ui));
+        } else if chat.writable() {
             TopBottomPanel::bottom("compose")
                 .show_separator_line(false)
                 .resizable(false)
@@ -576,7 +620,8 @@ if group.iter().any(|b|Some(b.id)==center){bubble_response.scroll_to_me(Some(Ali
 if let Some((mid,t))=flash && group.iter().any(|b|b.id==mid) && t.elapsed().as_secs_f32()<1.6{
 ui.painter().rect_stroke(body.response.rect.expand(2.),12,Stroke::new(1.5_f32,self.prefs.accent().gamma_multiply((1.-t.elapsed().as_secs_f32()/1.6).max(0.))),StrokeKind::Outside);ctx.request_repaint();}
 
-                                if bubble_response.clicked() {
+                                if group.iter().any(|b|self.account.tools.selected.contains_key(&b.id)){ui.painter().rect_stroke(body.response.rect.expand(2.),12,Stroke::new(1.5_f32,self.prefs.accent()),StrokeKind::Outside);}
+if bubble_response.clicked()&&!self.account.tools.selected.is_empty(){if let Some(b)=group.iter().find(|b|b.id==hovered_mid&&b.retainable&&!b.deleted&&b.id>0){self.account.tools.toggle(b.id,&b.text);}}else if bubble_response.clicked() {
                                     if quoted.is_some(){jump=quoted;}else if let Some(g)=&m.gift{self.account.gifts=Some(gifts::Gallery::one(*g.clone()));}else if hovered_file{download=Some((m.id,m.filename.clone().unwrap_or_default()));}else if hovered_photo{photo=Some(hovered_mid);
                                     } else if hovered_link.is_some() {
                                         destination = hovered_link;
@@ -628,7 +673,8 @@ if !m.reactions.is_empty()
                                                     }
                                                     ui.separator();
                                                 }
-                                                if !m.deleted && chat.writable() && row(ui, "reply", crate::lang::t("Reply","Ответить")).clicked() {
+                                                if !demo&&let Some(b)=group.iter().find(|b|b.id==popup_mid&&b.retainable&&!b.deleted&&b.id>0)&&row(ui,"copy",if self.account.tools.selected.contains_key(&popup_mid){lang::t("Deselect","Снять выделение")}else{lang::t("Select","Выбрать")}).clicked(){self.account.tools.toggle(b.id,&b.text);ui.close();}
+if !m.deleted && chat.writable() && row(ui, "reply", crate::lang::t("Reply","Ответить")).clicked() {
                                                     reply = Some(m.id);
                                                     ui.close();
                                                 }
@@ -879,7 +925,7 @@ if day.is_empty()&&!self.account.browser.busy() {
                 .account
                 .drafts
                 .get(&id)
-                .is_none_or(|d| d.text.is_empty() && d.file.is_none() && d.reply.is_none())
+                .is_none_or(|d| d.text.is_empty() && !d.has_attachment() && d.reply.is_none())
             && ui.memory(|m| m.has_focus(Id::new(("compose", id))))
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp))
             && let Some(m) = self.account.messages.get(&id).and_then(|rows| {
@@ -902,6 +948,7 @@ if day.is_empty()&&!self.account.browser.busy() {
             && let Some(f) = ui.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
             && f.is_file()
         {
+            draft.detach();
             draft.file = Some(f);
         }
         ui.add_enabled_ui(!busy, |ui| {
@@ -948,16 +995,25 @@ if day.is_empty()&&!self.account.browser.busy() {
                     }
                 }
             }
-            if let Some(f) = &draft.file
+            if draft.has_attachment()
                 && drafts::strip(
                     ui,
                     "file",
                     lang::t("Attachment", "Вложение"),
-                    &f.file_name().unwrap_or_default().to_string_lossy(),
+                    &if let Some(f) = &draft.file {
+                        f.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string()
+                    } else if draft.pasted.is_some() {
+                        lang::t("Clipboard photo", "Фото из буфера").to_owned()
+                    } else {
+                        format!("{} · {}", lang::t("Photos", "Фото"), draft.photos.len())
+                    },
                     accent,
                 )
             {
-                draft.file = None;
+                draft.detach();
             }
             Frame::NONE
                 .corner_radius(self.prefs.curve.min(11))
@@ -965,18 +1021,84 @@ if day.is_empty()&&!self.account.browser.busy() {
                 .inner_margin(Margin::symmetric(7, 5))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if self.prefs.show_attach
-                            && draft.edit.is_none()
-                            && icon(
-                                ui,
-                                "plus",
-                                crate::lang::t("Attach file", "Прикрепить файл"),
-                                false,
-                            )
-                            && draft.edit.is_none()
-                            && let Some(path) = rfd::FileDialog::new().pick_file()
+                        if self.prefs.show_attach && draft.edit.is_none() {
+                            let (r, button) =
+                                ui.allocate_exact_size(Vec2::splat(34.), Sense::click());
+                            glyph(ui.painter(), r.center(), "plus", INK);
+                            Popup::menu(&button).frame(Frame::NONE).show(|ui| {
+                                present::popup(
+                                    ui,
+                                    (
+                                        self.prefs.menu_color,
+                                        self.prefs.menu_alpha,
+                                        self.prefs.menu_blur,
+                                    ),
+                                    |ui| {
+                                        if message_menu::row(ui, "file", lang::t("File", "Файл"))
+                                            .clicked()
+                                        {
+                                            if let Some(path) = rfd::FileDialog::new().pick_file() {
+                                                draft.detach();
+                                                draft.file = Some(path);
+                                            }
+                                            ui.close();
+                                        }
+                                        if message_menu::row(
+                                            ui,
+                                            "photo",
+                                            lang::t("Photo or album", "Фото или альбом"),
+                                        )
+                                        .clicked()
+                                        {
+                                            if let Some(paths) = rfd::FileDialog::new()
+                                                .add_filter("JPEG / PNG", &["jpg", "jpeg", "png"])
+                                                .pick_files()
+                                            {
+                                                if (1..=10).contains(&paths.len()) {
+                                                    draft.detach();
+                                                    draft.photos = paths;
+                                                } else {
+                                                    self.error = lang::t(
+                                                        "Choose up to 10 photos",
+                                                        "Выберите до 10 фото",
+                                                    )
+                                                    .into();
+                                                }
+                                            }
+                                            ui.close();
+                                        }
+                                        if message_menu::row(
+                                            ui,
+                                            "copy",
+                                            lang::t("Paste photo", "Вставить фото"),
+                                        )
+                                        .clicked()
+                                        {
+                                            if suite::paste(draft).is_err() {
+                                                self.error = lang::t(
+                                                    "No usable photo in clipboard",
+                                                    "Нет подходящего фото в буфере",
+                                                )
+                                                .into();
+                                            }
+                                            ui.close();
+                                        }
+                                    },
+                                )
+                            });
+                        }
+                        if draft.edit.is_none()
+                            && ui.memory(|m| m.has_focus(Id::new(("compose", id))))
+                            && ui.input(|i| {
+                                i.modifiers.ctrl
+                                    && i.key_pressed(Key::V)
+                                    && !i
+                                        .events
+                                        .iter()
+                                        .any(|e| matches!(e, eframe::egui::Event::Paste(_)))
+                            })
                         {
-                            draft.file = Some(path);
+                            let _ = suite::paste(draft);
                         }
                         let w = ui.available_width() - 54.;
                         let editor = draft.edit.map_or_else(
@@ -1041,6 +1163,25 @@ if day.is_empty()&&!self.account.browser.busy() {
                                             self.prefs.menu_blur,
                                         ),
                                         |ui| {
+                                            let mins = &mut self.account.tools.minutes;
+                                            if *mins == 0 {
+                                                *mins = 30;
+                                            }
+                                            ui.horizontal(|ui| {
+                                                ui.add(
+                                                    DragValue::new(mins)
+                                                        .range(1..=525600)
+                                                        .suffix(lang::t(" min", " мин")),
+                                                );
+                                                if ui
+                                                    .button(lang::t("Schedule", "Отложить"))
+                                                    .clicked()
+                                                {
+                                                    delayed = Some(*mins * 60);
+                                                    ui.close();
+                                                }
+                                            });
+                                            ui.separator();
                                             for (secs, caption) in [
                                                 (0, crate::lang::t("Silent", "Без звука")),
                                                 (60, crate::lang::t("In a minute", "Через минуту")),

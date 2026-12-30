@@ -43,6 +43,7 @@ use std::{
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub enum Request {
+    Tools(i64, crate::suite::Job),
     Manage(i64, crate::dialog::Action),
     Global(String),
     Remember(i64, PeerRef),
@@ -81,6 +82,7 @@ pub enum Request {
     SavedCounts(i64),
 }
 pub enum Event {
+    Tools(i64, crate::suite::Reply),
     Managed(i64, crate::dialog::Action),
     Reader(i64, Vec<Bubble>),
     Global(String, crate::global::Page),
@@ -342,7 +344,7 @@ if let Request::Profile(id) = request {
                 }
                 let wait = if matches!(
                     request,
-                    Request::Send(_, Draft { file: Some(_), .. }, _, _)
+                    Request::Send(_,ref d,..) if d.has_attachment()
                 ) {
                     7200
                 } else {
@@ -729,6 +731,14 @@ impl Worker {
                         .collect(),
                 ))
             }
+            Request::Tools(id, job) => {
+                let dest = if let crate::suite::Job::Forward(target, ..) = &job {
+                    Some(self.peer(*target)?)
+                } else {
+                    None
+                };
+                crate::suite::execute(self.client()?, self.peer(id)?, id, job, dest).await
+            }
             Request::MessageAction(id, mid, action) => {
                 let client = self.client()?;
                 let peer = self.peer(id)?;
@@ -1112,6 +1122,10 @@ impl Worker {
                 );
                 let client = self.client()?;
                 let peer = self.peer(id)?;
+                if draft.photos.len() > 1 {
+                    crate::suite::album(client, peer, &draft, silent).await?;
+                    return Ok(Event::Sent(id));
+                }
                 let mut msg = InputMessage::new()
                     .text(draft.text)
                     .silent(silent || draft.silent_once)
@@ -1122,7 +1136,15 @@ impl Worker {
                         std::time::SystemTime::now() + Duration::from_secs(u64::from(draft.delay)),
                     ));
                 }
-                if let Some(path) = draft.file {
+                if let Some(data) = draft.pasted {
+                    msg = msg.photo(
+                        client
+                            .upload_stream(&mut data.as_slice(), data.len(), "clipboard.png".into())
+                            .await?,
+                    );
+                } else if let Some(path) = draft.photos.first() {
+                    msg = msg.photo(client.upload_file(path).await?);
+                } else if let Some(path) = draft.file {
                     let file = client.upload_file(&path).await?;
                     msg = msg.file(file);
                 }

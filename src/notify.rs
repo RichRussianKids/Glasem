@@ -173,7 +173,7 @@ impl Glasem {
         c.preview = links::preview(&m.text, &m.entities);
         c.time = m.time.clone();
         c.own = m.own;
-        if !m.own && (!active || self.prefs.ghost) {
+        if !m.own && (!active || self.prefs.ghost_for(id)) {
             c.unread = c.unread.saturating_add(1);
         }
         let opts = &self.prefs.notifications;
