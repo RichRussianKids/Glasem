@@ -288,16 +288,7 @@ impl Glasem {
                 if self.prefs.hide_all && self.account.filter == 0 {
                     self.account.filter = 1;
                 }
-                for (id, name) in &self.account.folders {
-                    if ui
-                        .selectable_label(self.account.filter == *id, name)
-                        .clicked()
-                    {
-                        self.account.filter = *id;
-                        self.account.query.clear();
-                        self.settings = false;
-                    }
-                }
+                self.folder_editor(ui);
             }
             7 => {
                 if let Some(rows) = &self.account.devices {

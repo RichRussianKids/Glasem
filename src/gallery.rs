@@ -112,6 +112,7 @@ pub struct Item {
     pub image: Option<TextureHandle>,
     pub video: bool,
     pub photo: bool,
+    pub concealed: bool,
 }
 pub async fn load(
     client: &Client,
@@ -213,6 +214,7 @@ pub async fn load(
         let photo = matches!(&media, Some(Media::Photo(p)) if p.ttl_seconds().is_none())
             || (tab == Tab::Files
                 && matches!(&media,Some(Media::Document(d)) if d.raw.ttl_seconds.is_none() && matches!(d.mime_type(),Some("image/png"|"image/jpeg"|"image/webp"))));
+        let concealed = crate::outbox::concealed(media.as_ref());
         let thumbs = match media {
             Some(Media::Photo(p)) if !p.is_spoiler() && p.ttl_seconds().is_none() => p.thumbs(),
             Some(Media::WebPage(w)) if tab == Tab::Links => {
@@ -330,6 +332,7 @@ pub async fn load(
             image,
             video,
             photo,
+            concealed,
         });
     }
     Ok(out)
@@ -444,6 +447,7 @@ fn units() {
 }
 pub struct Player {
     pub sink: rodio::Sink,
+    pub tempo: Option<std::sync::Arc<crate::tempo::Control>>,
     _stream: rodio::OutputStream,
     pub title: String,
     pub source: (i64, i32),
@@ -501,6 +505,7 @@ impl Player {
         )?
         .open_stream()?;
         let sink = rodio::Sink::connect_new(stream.mixer());
+        let mut tempo = None;
         let duration = match data {
             Track::Music(bytes) => {
                 let source = rodio::Decoder::try_from(std::io::Cursor::new(bytes))?;
@@ -509,7 +514,8 @@ impl Player {
                 duration
             }
             Track::Voice(samples) => {
-                let source = rodio::buffer::SamplesBuffer::new(1, 48000, samples);
+                let (source, control) = crate::tempo::Speech::new(samples);
+                tempo = Some(control);
                 let duration = source.total_duration();
                 sink.append(source);
                 duration
@@ -518,6 +524,7 @@ impl Player {
         Ok(Self {
             sink,
             _stream: stream,
+            tempo,
             title,
             source: (id, mid),
             duration,
@@ -563,6 +570,7 @@ pub fn samples(tab: Tab) -> Vec<Item> {
             filename: None,
             text: name.to_string(),
             photo: false,
+            concealed: false,
             video: false,
             date: format!("{}.12.26  14:26", 28 - i),
             info: match tab {

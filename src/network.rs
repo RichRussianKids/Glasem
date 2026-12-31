@@ -43,6 +43,9 @@ use std::{
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 pub enum Request {
+    Folders(crate::folder_editor::Job),
+    Stickers(crate::stickers::Task),
+    Video(i64, crate::cinema::Fetch),
     Stories(i64, crate::stories::Job),
     Tools(i64, crate::suite::Job),
     Manage(i64, crate::dialog::Action),
@@ -83,6 +86,7 @@ pub enum Request {
     SavedCounts(i64),
 }
 pub enum Event {
+    Folders(crate::folder_editor::Reply),
     Stories(i64, crate::stories::Reply),
     Tools(i64, crate::suite::Reply),
     Managed(i64, crate::dialog::Action),
@@ -116,18 +120,22 @@ pub enum Event {
     Code,
     Password,
     Ready(i64),
-    MuteUpdate(i64, bool),
+    MuteUpdate(i64, i32),
     Live(i64, Bubble, Option<bool>),
     Removed(Option<i64>, Vec<i32>),
+    Activity(crate::activity::Signal),
     StreamFailed,
+    StreamWaiting(bool),
+    RetryRead(Option<i64>, Duration),
     Dialogs(Vec<Chat>, Vec<(usize, String)>, bool, bool),
     Avatar(i64, egui::ColorImage),
     History(i64, i32, Vec<Bubble>, bool),
-    Sent(i64),
+    Sent(i64, bool),
     Photo(i64, i32, egui::ColorImage),
     Preview(i64, i32, Option<egui::ColorImage>),
     Resolved(Box<Chat>),
     SavedCounts(i64, crate::gallery::Counts),
+    RefreshError(String),
     Error(String),
 }
 pub struct Link {
@@ -157,6 +165,7 @@ pub fn start(ctx: egui::Context, enabled: bool) -> Link {
         tokio::task::LocalSet::new().block_on(&rt, async move {
             let mut worker = Worker::default();
             while let Some(request) = requests.recv().await {
+                if let Request::Video(id,fetch)=request{if let(Ok(c),Ok(peer))=(worker.client(),worker.peer(id)){tokio::spawn(fetch.run(c,peer,ctx.clone()));}continue;}
                 if let Request::SavedCounts(id) = request {
                     if let Ok(client) = worker.client() {
                         let events = events.clone();
@@ -238,6 +247,10 @@ worker.browse_task=Some(tokio::spawn(async move{
 let page=if let (Ok(c),Ok(peer))=target{tokio::time::timeout(Duration::from_secs(22),crate::browse::fetch(c,peer,mode)).await.ok().and_then(Result::ok)}else{None};
 let _=events.send(Event::Browse(id,seq,page));ctx.request_repaint();}));
 continue;
+}
+if let Request::Stickers(task)=request{
+    worker.jobs.spawn(task.run(worker.client(),ctx.clone()));
+    continue;
 }
 if let Request::GiftMotion(doc,tx)=request{
 if let Ok(c)=worker.client(){let ui=ctx.clone();worker.jobs.spawn(async move{let _=tokio::time::timeout(Duration::from_secs(14),crate::gift_motion::play(c,*doc,tx,ui)).await;});}
@@ -344,6 +357,8 @@ if let Request::Profile(id) = request {
                     }
                     continue;
                 }
+                let refresh = matches!(request,Request::Dialogs(_)|Request::History(..));
+                let retry = match &request{Request::Dialogs(_)=>Some(None),Request::History(id,0,_)=>Some(Some(*id)),_=>None};
                 let wait = if matches!(
                     request,
                     Request::Send(_,ref d,..) if d.has_attachment()
@@ -359,11 +374,19 @@ if let Request::Profile(id) = request {
                 .await
                 {
                     Ok(Ok(e)) => e,
-                    Ok(Err(e)) => Event::Error(format!("{e:#}")),
+                    Ok(Err(e)) => match (retry,e.downcast_ref::<grammers_client::InvocationError>().and_then(crate::recovery::minimum)){
+                        (Some(history),Some(delay))=>Event::RetryRead(history,delay),
+                        _=>Event::Error(format!("{e:#}")),
+                    },
+                    Err(_) if retry.is_some()=>Event::RetryRead(retry.flatten(),Duration::ZERO),
                     Err(_) => Event::Error(
                         crate::lang::t("Request timed out. Check your connection and chat before retrying.","Время запроса истекло. Проверьте соединение и историю перед повтором.")
                             .into(),
                     ),
+                };
+                let event=match event{
+                    Event::Error(e) if refresh=>Event::RefreshError(e),
+                    other=>other
                 };
                 let ready = matches!(event, Event::Ready(_));
                 if events.send(event).is_err() {
@@ -538,7 +561,36 @@ impl Worker {
         let _ = events.send(Event::VoiceReady(voice.clone()));
         self.listener = Some(tokio::spawn(async move {
             if let Ok(mut stream) = client.stream_updates(rx, Default::default()).await {
-                while let Ok(update) = stream.next().await {
+                let mut backoff = crate::recovery::Backoff::default();
+                let mut interrupted = false;
+                loop {
+                    let update = match stream.next().await {
+                        Ok(update) => {
+                            if interrupted {
+                                interrupted = false;
+                                backoff.clear();
+                                if events.send(Event::StreamWaiting(false)).is_err() {
+                                    return;
+                                }
+                                ctx.request_repaint();
+                            }
+                            update
+                        }
+                        Err(e) => {
+                            let Some(floor) = crate::recovery::minimum(&e) else {
+                                break;
+                            };
+                            if !interrupted {
+                                interrupted = true;
+                                if events.send(Event::StreamWaiting(true)).is_err() {
+                                    return;
+                                }
+                                ctx.request_repaint();
+                            }
+                            tokio::time::sleep(backoff.next(floor)).await;
+                            continue;
+                        }
+                    };
                     let fresh = matches!(&update, Update::NewMessage(_));
                     let event = match update {
                         Update::Raw(r) => match r.raw {
@@ -564,12 +616,15 @@ impl Worker {
                                 let tl::enums::PeerNotifySettings::Settings(n) =
                                     update.notify_settings;
                                 let Some(until) = n.mute_until else { continue };
-                                Event::MuteUpdate(id, i64::from(until) > Local::now().timestamp())
+                                Event::MuteUpdate(id, until)
                             }
                             tl::enums::Update::UserStatus(s) => {
                                 Event::Presence(s.user_id, crate::profile::presence(&s.status))
                             }
-                            _ => continue,
+                            ref other => match crate::activity::Signal::from_update(other) {
+                                Some(signal) => Event::Activity(signal),
+                                None => continue,
+                            },
                         },
                         Update::NewMessage(m) | Update::MessageEdited(m) => {
                             let Some(id) = m.peer_id().bot_api_dialog_id() else {
@@ -842,6 +897,11 @@ impl Worker {
                 crate::profile::change(self.client()?, self.peer(id)?, &change).await?;
                 Ok(Event::Changed(id, change))
             }
+            Request::Folders(job) => {
+                let data = crate::folder_editor::perform(self.client()?, &self.peers, job).await?;
+                self.filter_time = None;
+                Ok(Event::Folders(data))
+            }
             Request::Manage(id, a) => {
                 self.filter_time = None;
                 crate::dialog::apply(self.client()?, self.peer(id)?, a).await
@@ -1023,7 +1083,7 @@ impl Worker {
                     {
                         let _ = tx.send((id, d.peer().clone()));
                     }
-                    let (archived, muted) = match &d.raw {
+                    let (archived, mute_until) = match &d.raw {
                         tl::enums::Dialog::Dialog(x) => {
                             let tl::enums::PeerNotifySettings::Settings(s) = &x.notify_settings;
                             (
@@ -1034,11 +1094,12 @@ impl Worker {
                                         Peer::Group(_) | Peer::Community(_) => 1,
                                         Peer::Channel(_) => 2,
                                     }])
-                                    .is_some_and(|t| i64::from(t) > Local::now().timestamp()),
+                                    .unwrap_or_default(),
                             )
                         }
-                        _ => (false, false),
+                        _ => (false, 0),
                     };
+                    let muted = i64::from(mute_until) > Local::now().timestamp();
                     let unread = match &d.raw {
                         tl::enums::Dialog::Dialog(x) => {
                             x.unread_count.max(i32::from(x.unread_mark))
@@ -1067,7 +1128,7 @@ impl Worker {
                             Peer::User(u) => u.phone().unwrap_or_default().into(),
                             _ => String::new(),
                         },
-                        muted,
+                        mute_until,
                         username: d.peer().username().unwrap_or_default().into(),
                         verified: matches!(d.peer(),Peer::User(u) if u.verified()),
                         presence: match d.peer() {
@@ -1087,6 +1148,9 @@ impl Worker {
                         id,
                         name,
                         preview: crate::links::preview(&last.text,&last.entities),
+                        read_through:match &d.raw{tl::enums::Dialog::Dialog(x)=>x.read_outbox_max_id,_=>0},
+                        inbox_through:match &d.raw{tl::enums::Dialog::Dialog(x)=>x.read_inbox_max_id,_=>0},
+                        last_id:last.id,
                         own: last.own,
                         time: last.time,
                         unread,
@@ -1127,11 +1191,13 @@ impl Worker {
                 );
                 let client = self.client()?;
                 let peer = self.peer(id)?;
+                let posted = draft.delay == 0 && draft.edit.is_none();
                 if draft.photos.len() > 1 {
                     crate::suite::album(client, peer, &draft, silent).await?;
-                    return Ok(Event::Sent(id));
+                    return Ok(Event::Sent(id, posted));
                 }
                 let mut msg = InputMessage::new()
+                    .fmt_entities(draft.marks.wire(&draft.text))
                     .text(draft.text)
                     .silent(silent || draft.silent_once)
                     .link_preview(!no_preview)
@@ -1141,14 +1207,20 @@ impl Worker {
                         std::time::SystemTime::now() + Duration::from_secs(u64::from(draft.delay)),
                     ));
                 }
-                if let Some(data) = draft.pasted {
-                    msg = msg.photo(
-                        client
-                            .upload_stream(&mut data.as_slice(), data.len(), "clipboard.png".into())
-                            .await?,
-                    );
+                if let Some(sticker) = draft.sticker {
+                    msg = msg.media(sticker.doc.to_raw_input_media());
+                } else if let Some(note) = draft.voice {
+                    msg = msg.media(note.upload(&client).await?);
+                } else if let Some(data) = draft.pasted {
+                    let file = client
+                        .upload_stream(&mut data.as_slice(), data.len(), "clipboard.png".into())
+                        .await?;
+                    msg = msg.media(crate::outbox::photo(file.raw, draft.spoiler));
                 } else if let Some(path) = draft.photos.first() {
-                    msg = msg.photo(client.upload_file(path).await?);
+                    msg = msg.media(crate::outbox::photo(
+                        client.upload_file(path).await?.raw,
+                        draft.spoiler,
+                    ));
                 } else if let Some(path) = draft.file {
                     let file = client.upload_file(&path).await?;
                     msg = msg.file(file);
@@ -1158,7 +1230,7 @@ impl Worker {
                 } else {
                     client.send_message(peer, msg).await?;
                 }
-                Ok(Event::Sent(id))
+                Ok(Event::Sent(id, posted))
             }
             Request::Play(id, mid, title) => {
                 let client = self.client()?;
@@ -1197,9 +1269,11 @@ impl Worker {
                     tokio::task::spawn_blocking(move || crate::gallery::track(data)).await??;
                 Ok(Event::Audio(id, mid, track, title))
             }
-            Request::Global(..)
+            Request::Video(..)
+            | Request::Global(..)
             | Request::Remember(..)
             | Request::Browse(..)
+            | Request::Stickers(..)
             | Request::GiftMotion(..)
             | Request::Gifts(..)
             | Request::Download(..)
@@ -1211,6 +1285,10 @@ impl Worker {
                 let copying = matches!(op, Request::CopyPhoto(..));
                 let client = self.client()?;
                 let msgs = client.get_messages_by_id(self.peer(id)?, &[mid]).await?;
+                ensure!(
+                    matches!(msgs.first().and_then(Option::as_ref).map(|m|&m.raw),Some(tl::enums::Message::Message(v)) if v.ttl_period.is_none()),
+                    crate::lang::t("Photo unavailable", "Фото недоступно")
+                );
                 if copying {
                     ensure!(
                         matches!(msgs.first().and_then(Option::as_ref).map(|m|&m.raw),Some(tl::enums::Message::Message(v)) if !v.noforwards && v.ttl_period.is_none()),
@@ -1281,7 +1359,11 @@ async fn preview(client: Client, peer: PeerRef, mid: i32) -> Result<egui::ColorI
         matches!(&m.raw,tl::enums::Message::Message(raw) if raw.ttl_period.is_none()),
         "TTL"
     );
-    let sizes = match m.media().filter(is_image) {
+    let sizes = match m.media().filter(|v| {
+        is_image(v)
+            || crate::cinema::info(v).is_some()
+                && matches!(&m.raw,tl::enums::Message::Message(raw) if !raw.noforwards)
+    }) {
         Some(Media::Photo(p)) if !p.is_spoiler() && p.ttl_seconds().is_none() => p.thumbs(),
         Some(Media::Document(d)) if !d.is_spoiler() && d.raw.ttl_seconds.is_none() => d.thumbs(),
         _ => bail!(crate::lang::t("Hidden photo", "Скрытое фото")),
@@ -1499,7 +1581,16 @@ pub(crate) fn bubble(m: &Message) -> Bubble {
     Bubble {
         poll,
         entities: crate::links::entities(m),
+        meta: crate::details::Info::parse(m),
+        sticker: m.media().and_then(crate::stickers::Card::from_media),
         audio: crate::audio::parse(m),
+        selectable: matches!(&m.raw,tl::enums::Message::Message(raw) if !raw.noforwards&&raw.ttl_period.is_none()&&!matches!(raw.media.as_ref(),Some(tl::enums::MessageMedia::Photo(p)) if p.ttl_seconds.is_some())&&!matches!(raw.media.as_ref(),Some(tl::enums::MessageMedia::Document(d)) if d.ttl_seconds.is_some())),
+        clip: if matches!(&m.raw,tl::enums::Message::Message(raw) if !raw.noforwards&&raw.ttl_period.is_none())
+        {
+            m.media().as_ref().and_then(crate::cinema::info)
+        } else {
+            None
+        },
         gift,
         album: match &m.raw {
             tl::enums::Message::Message(v) => v.grouped_id,
@@ -1538,6 +1629,7 @@ pub(crate) fn bubble(m: &Message) -> Bubble {
         time: date.format("%H:%M").to_string(),
         day: date.format("%d.%m.%Y").to_string(),
         photo: m.media().as_ref().is_some_and(is_image),
+        concealed: crate::outbox::concealed(m.media().as_ref()),
         edited: m.edit_date().is_some(),
         reply: m.reply_to_message_id(),
     }

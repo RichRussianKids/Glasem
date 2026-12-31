@@ -54,6 +54,8 @@ pub struct Settings {
     pub menu_alpha: u8,
     pub menu_blur: u8,
     pub edit_label: String,
+    pub deleted_label: String,
+    pub hide_stories: bool,
     pub incoming_calls: bool,
     pub filter_zalgo: bool,
     pub private_reactions: bool,
@@ -62,6 +64,7 @@ pub struct Settings {
     pub layout: LayoutMode,
     pub zoom: u8,
     pub curve: u8,
+    pub column_width: u16,
     pub blur: u8,
     pub frost: bool,
     #[serde(rename = "static_wallpaper_opt_in")]
@@ -70,6 +73,7 @@ pub struct Settings {
     pub color: [u8; 3],
     pub tint: u8,
     pub auto: bool,
+    pub beta_updates: bool,
     pub show_id: bool,
     pub seconds: bool,
     pub dim_deleted: bool,
@@ -98,6 +102,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             layout: LayoutMode::Glasem,
+            column_width: 840,
+            deleted_label: String::new(),
+            hide_stories: false,
             menu_color: [21, 24, 32],
             menu_alpha: 204,
             menu_blur: 10,
@@ -118,6 +125,7 @@ impl Default for Settings {
             color: [36, 72, 105],
             tint: 4,
             auto: false,
+            beta_updates: false,
             show_id: false,
             seconds: false,
             dim_deleted: true,
@@ -149,13 +157,27 @@ impl Default for Settings {
     }
 }
 
+impl Chat {
+    pub fn muted_at(&self, now: i64) -> bool {
+        self.mute_until == i32::MAX || i64::from(self.mute_until) > now
+    }
+    pub fn muted(&self) -> bool {
+        self.muted_at(chrono::Utc::now().timestamp())
+    }
+    pub fn toggle_mute(&self) -> i32 {
+        if self.muted() { 0 } else { i32::MAX }
+    }
+}
 #[derive(Clone, Default)]
 pub struct Chat {
+    pub read_through: i32,
+    pub inbox_through: i32,
+    pub last_id: i32,
     pub contact: bool,
     pub display_name: String,
     pub peer: Option<grammers_session::types::PeerRef>,
     pub phone: String,
-    pub muted: bool,
+    pub mute_until: i32,
     pub username: String,
     pub presence: crate::profile::Presence,
     pub verified: bool,
@@ -199,6 +221,16 @@ fn channel_permissions_and_alignment() {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Bubble {
     #[serde(skip)]
+    pub concealed: bool,
+    #[serde(skip)]
+    pub meta: Option<Box<crate::details::Info>>,
+    #[serde(skip)]
+    pub sticker: Option<std::sync::Arc<crate::stickers::Card>>,
+    #[serde(skip)]
+    pub clip: Option<crate::cinema::Clip>,
+    #[serde(skip)]
+    pub selectable: bool,
+    #[serde(skip)]
     pub entities: Vec<crate::links::Entity>,
     #[serde(skip)]
     pub poll: Option<Box<crate::polls::Poll>>,
@@ -232,6 +264,10 @@ pub struct Bubble {
 }
 #[derive(Default, Clone)]
 pub struct Draft {
+    pub spoiler: bool,
+    pub sticker: Option<std::sync::Arc<crate::stickers::Card>>,
+    pub marks: crate::rich::Marks,
+    pub voice: Option<std::sync::Arc<crate::voice::Note>>,
     pub photos: Vec<PathBuf>,
     pub pasted: Option<std::sync::Arc<Vec<u8>>>,
     pub delay: u32,
@@ -243,15 +279,33 @@ pub struct Draft {
 }
 impl Draft {
     pub fn has_attachment(&self) -> bool {
-        self.file.is_some() || !self.photos.is_empty() || self.pasted.is_some()
+        self.sticker.is_some()
+            || self.voice.is_some()
+            || self.file.is_some()
+            || !self.photos.is_empty()
+            || self.pasted.is_some()
     }
     pub fn detach(&mut self) {
         self.file = None;
         self.photos.clear();
+        self.spoiler = false;
         self.pasted = None;
+        self.voice = None;
+        self.sticker = None;
     }
     pub fn valid(&self) -> bool {
-        (!self.text.trim().is_empty() || self.has_attachment())
+        (self.sticker.is_none()
+            || (self.text.is_empty()
+                && self.edit.is_none()
+                && self.voice.is_none()
+                && self.file.is_none()
+                && self.photos.is_empty()
+                && self.pasted.is_none()))
+            && self.photos.len() <= 10
+            && (self.photos.is_empty() || self.pasted.is_none())
+            && (!self.spoiler || !self.photos.is_empty() || self.pasted.is_some())
+            && self.marks.valid()
+            && (!self.text.trim().is_empty() || self.has_attachment())
             && self.text.encode_utf16().count() <= if self.has_attachment() { 1024 } else { 4096 }
     }
 }
@@ -354,6 +408,7 @@ pub fn demo() -> (Vec<Chat>, Vec<Bubble>) {
         .enumerate()
         .map(|(i, &(name, preview, time, unread))| Chat {
             id: i as i64 + 1,
+            read_through: if i == 0 { 5 } else { 0 },
             name: name.into(),
             preview: preview.into(),
             own: false,

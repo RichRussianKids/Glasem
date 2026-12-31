@@ -9,6 +9,7 @@ pub enum Kind {
     #[default]
     All,
     Mine,
+    Author(i64, i32),
     Pins,
     Polls,
     Links,
@@ -16,12 +17,16 @@ pub enum Kind {
     Photos,
     Music,
     Voice,
+    Videos,
+    Animations,
+    Round,
 }
 impl Kind {
     fn title(self) -> &'static str {
         match self {
             Self::All => crate::lang::t("All", "Все"),
             Self::Mine => crate::lang::t("From me", "От меня"),
+            Self::Author(..) => lang::t("Author", "Автор"),
             Self::Pins => crate::lang::t("Pinned", "Закреплённые"),
             Self::Polls => crate::lang::t("Polls", "Опросы"),
             Self::Links => crate::lang::t("Links", "Ссылки"),
@@ -29,11 +34,14 @@ impl Kind {
             Self::Photos => crate::lang::t("Photos and videos", "Фото и видео"),
             Self::Music => crate::lang::t("Music", "Музыка"),
             Self::Voice => crate::lang::t("Voice", "Голосовые"),
+            Self::Videos => lang::t("Videos", "Видео"),
+            Self::Animations => "GIF",
+            Self::Round => lang::t("Video messages", "Кружки"),
         }
     }
     fn filter(self) -> F {
         match self {
-            Self::All | Self::Mine => F::InputMessagesFilterEmpty,
+            Self::All | Self::Mine | Self::Author(..) => F::InputMessagesFilterEmpty,
             Self::Pins => F::InputMessagesFilterPinned,
             Self::Polls => F::InputMessagesFilterPoll,
             Self::Links => F::InputMessagesFilterUrl,
@@ -41,6 +49,9 @@ impl Kind {
             Self::Photos => F::InputMessagesFilterPhotoVideo,
             Self::Music => F::InputMessagesFilterMusic,
             Self::Voice => F::InputMessagesFilterVoice,
+            Self::Videos => F::InputMessagesFilterVideo,
+            Self::Animations => F::InputMessagesFilterGif,
+            Self::Round => F::InputMessagesFilterRoundVideo,
         }
     }
 }
@@ -54,6 +65,64 @@ pub enum Mode {
 pub async fn fetch(c: Client, peer: PeerRef, mode: Mode) -> anyhow::Result<Vec<Bubble>> {
     let mut result = Vec::new();
     match mode {
+        Mode::Search(q, Kind::Author(sender, mid), offset) => {
+            use grammers_client::tl;
+            use tl::enums::messages::Messages;
+            anyhow::ensure!(sender > 0 && mid > 0, "Invalid message author");
+            let r = c
+                .invoke(&tl::functions::messages::Search {
+                    peer: peer.into(),
+                    q,
+                    from_id: Some(
+                        tl::types::InputPeerUserFromMessage {
+                            peer: peer.into(),
+                            msg_id: mid,
+                            user_id: sender,
+                        }
+                        .into(),
+                    ),
+                    saved_peer_id: None,
+                    saved_reaction: None,
+                    top_msg_id: None,
+                    filter: F::InputMessagesFilterEmpty,
+                    min_date: 0,
+                    max_date: 0,
+                    offset_id: offset,
+                    add_offset: 0,
+                    limit: PAGE as i32,
+                    max_id: 0,
+                    min_id: 0,
+                    hash: 0,
+                })
+                .await?;
+            let rows = match r {
+                Messages::Messages(v) => v.messages,
+                Messages::Slice(v) => v.messages,
+                Messages::ChannelMessages(v) => v.messages,
+                _ => vec![],
+            };
+            let ids = rows
+                .iter()
+                .filter_map(|m| match m {
+                    tl::enums::Message::Message(v) => Some(v.id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if !ids.is_empty() {
+                for msg in c
+                    .get_messages_by_id(peer, &ids)
+                    .await?
+                    .into_iter()
+                    .flatten()
+                {
+                    if msg.peer_id() == peer.id
+                        && msg.sender_id().and_then(|p| p.bot_api_dialog_id()) == Some(sender)
+                    {
+                        result.push(network::bubble(&msg));
+                    }
+                }
+            }
+        }
         Mode::Search(q, kind, offset) => {
             let mut it = c
                 .search_messages(peer)
@@ -107,6 +176,7 @@ pub async fn fetch(c: Client, peer: PeerRef, mode: Mode) -> anyhow::Result<Vec<B
 #[derive(Default)]
 pub struct Browser {
     kind: Kind,
+    author: String,
     serial: u64,
     pending: Option<Mode>,
     results: Option<Vec<Bubble>>,
@@ -119,6 +189,16 @@ pub struct Browser {
     failed: bool,
 }
 impl Browser {
+    pub fn by_author(&mut self, chat: i64, sender: i64, mid: i32, name: String, link: &Link) {
+        let kind = Kind::Author(sender, mid);
+        *self = Self {
+            kind,
+            author: name,
+            results: Some(Vec::new()),
+            ..Default::default()
+        };
+        self.request(chat, Mode::Search(String::new(), kind, 0), link);
+    }
     pub fn active(&self) -> bool {
         self.context.is_some() || self.results.is_some() || self.pending.is_some()
     }
@@ -273,6 +353,7 @@ impl Browser {
                     let kind = self.kind;
                     *self = Self {
                         kind,
+                        author: std::mem::take(&mut self.author),
                         ..Default::default()
                     };
                 }
@@ -300,6 +381,17 @@ impl Browser {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 3.;
+                            if matches!(self.kind, Kind::Author(..)) {
+                                ui.selectable_label(
+                                    true,
+                                    format!(
+                                        "{} · {}",
+                                        self.kind.title(),
+                                        snippet(&self.author, 24)
+                                    ),
+                                )
+                                .on_hover_text(&self.author);
+                            }
                             for k in [
                                 Kind::All,
                                 Kind::Mine,
@@ -310,6 +402,9 @@ impl Browser {
                                 Kind::Links,
                                 Kind::Music,
                                 Kind::Voice,
+                                Kind::Videos,
+                                Kind::Animations,
+                                Kind::Round,
                             ] {
                                 if ui.selectable_label(k == self.kind, k.title()).clicked() {
                                     *self = Self {

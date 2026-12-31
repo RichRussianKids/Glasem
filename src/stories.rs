@@ -229,15 +229,16 @@ impl Glasem {
         if self.account.stage != Stage::Chats || self.prefs.streamer {
             return;
         }
-        if !c.own_dialog && !c.bot && (!c.group || c.channel) {
+        if !self.prefs.hide_stories && !c.own_dialog && !c.bot && (!c.group || c.channel) {
             ui.small(t(
-                "Photo story views are visible to the author, even in ghost mode.",
-                "Автор видит просмотр фотоистории даже в режиме призрака.",
+                "Story views are visible to the author, even in ghost mode.",
+                "Автор видит просмотр истории даже в режиме призрака.",
             ));
         }
         ui.horizontal_wrapped(|ui| {
             for kind in [Kind::Active, Kind::Pinned, Kind::Archive, Kind::Avatars] {
-                if (kind == Kind::Archive && !c.own_dialog)
+                if (self.prefs.hide_stories && kind != Kind::Avatars)
+                    || (kind == Kind::Archive && !c.own_dialog)
                     || (kind != Kind::Avatars && (c.bot || c.group && !c.channel))
                 {
                     continue;
@@ -262,6 +263,7 @@ impl Glasem {
         let id = d.chat;
         let mut close = false;
         let mut job = None;
+        let mut play = None;
         let busy = self.pending.is_some();
         let size = ctx.content_rect().size();
         let modal = Modal::new(Id::new("story-view"))
@@ -330,8 +332,14 @@ impl Glasem {
                     {
                         job = Some(Job::Image(d.index, s.sizes.clone()));
                     }
-                    if s.video {
-                        ui.weak(t("Video · preview only", "Видео · только обложка"));
+                    if s.video
+                        && ((!busy && next)
+                            || ui
+                                .add_enabled(!busy, Button::new(t("Play video", "Смотреть видео")))
+                                .clicked())
+                    {
+                        play = Some(cinema::Source::Story(s.id, !d.own));
+                        next = false;
                     }
                     if s.date > 0
                         && let Some(date) = chrono::DateTime::from_timestamp(i64::from(s.date), 0)
@@ -399,7 +407,9 @@ impl Glasem {
                     });
                 });
             });
-        if close || modal.should_close() {
+        if let Some(source) = play {
+            self.play_video(ctx, id, source, false);
+        } else if close || modal.should_close() {
             self.account.deck = None;
         } else if let Some(j) = job {
             self.request(Request::Stories(id, j));

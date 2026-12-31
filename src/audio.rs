@@ -176,7 +176,7 @@ fn progress(
     if let Some(active) = player
         && !duration.is_zero()
     {
-        let pos = active.sink.get_pos();
+        let pos = active.position();
         ratio = (pos.as_secs_f32() / duration.as_secs_f32()).clamp(0., 1.);
         if !active.sink.is_paused() {
             ui.ctx().request_repaint_after(Duration::from_millis(150));
@@ -236,6 +236,11 @@ fn progress(
 }
 
 impl Player {
+    fn position(&self) -> Duration {
+        self.tempo
+            .as_ref()
+            .map_or_else(|| self.sink.get_pos(), |t| t.position())
+    }
     fn toggle(&self) {
         if self.sink.is_paused() {
             self.sink.play()
@@ -249,7 +254,44 @@ impl Player {
         let p = ui.painter_at(r);
         let id = response.id.with(self.source);
         let close = Rect::from_center_size(r.right_center() - vec2(18., 0.), Vec2::splat(34.));
-        let x = close.left() - 100.;
+        let wide = r.width() > 340.;
+        let volume_x = close.left() - if wide { 100. } else { 0. };
+        let x = if let Some(ctrl) = &self.tempo {
+            let speed = Rect::from_center_size(pos2(volume_x - 29., r.center().y), vec2(54., 27.));
+            let hit = ui
+                .interact(speed, id.with("rate"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if enabled && (hit.clicked() || hit.secondary_clicked()) {
+                ctrl.cycle(hit.secondary_clicked());
+            }
+            let active = ctrl.label() != "1×";
+            let color = ui.visuals().hyperlink_color;
+            p.rect_filled(
+                speed,
+                12,
+                if active {
+                    color.gamma_multiply(0.26)
+                } else {
+                    white(if hit.hovered() { 35 } else { 18 })
+                },
+            );
+            label(
+                &p,
+                speed.center(),
+                Align2::CENTER_CENTER,
+                ctrl.label(),
+                13.,
+                true,
+                if active { color } else { INK },
+            );
+            hit.on_hover_text(crate::lang::t(
+                "Voice speed · right-click to go back",
+                "Скорость голосового · ПКМ для шага назад",
+            ));
+            speed.left()
+        } else {
+            volume_x
+        };
         let left = r.left() + 48.;
         let top = r.top() + 10.;
         if play_button(
@@ -261,7 +303,7 @@ impl Player {
         ) {
             self.toggle();
         }
-        let mut time = clock(self.sink.get_pos());
+        let mut time = clock(self.position());
         if let Some(duration) = self.duration {
             time.push_str(" / ");
             time.push_str(&clock(duration));
@@ -299,22 +341,24 @@ impl Player {
                 INK,
             );
         }
-        let volume = Rect::from_center_size(pos2(x + 46., r.center().y), vec2(74., 25.));
-        let slider = ui
-            .interact(volume, id.with("volume"), Sense::click_and_drag())
-            .on_hover_cursor(CursorIcon::PointingHand);
-        if (slider.clicked() || slider.dragged())
-            && let Some(pos) = slider.interact_pointer_pos()
-        {
-            self.sink.set_volume(fraction(volume, pos));
+        if wide {
+            let volume = Rect::from_center_size(pos2(volume_x + 46., r.center().y), vec2(74., 25.));
+            let slider = ui
+                .interact(volume, id.with("volume"), Sense::click_and_drag())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if (slider.clicked() || slider.dragged())
+                && let Some(pos) = slider.interact_pointer_pos()
+            {
+                self.sink.set_volume(fraction(volume, pos));
+            }
+            let level = self.sink.volume().clamp(0., 1.);
+            line(&p, volume, level, true);
+            slider.on_hover_text(crate::localized!(
+                "Volume · {:.0} %",
+                "Громкость · {:.0} %",
+                level * 100.
+            ));
         }
-        let level = self.sink.volume().clamp(0., 1.);
-        line(&p, volume, level, true);
-        slider.on_hover_text(crate::localized!(
-            "Volume · {:.0} %",
-            "Громкость · {:.0} %",
-            level * 100.
-        ));
         let stop = ui
             .interact(close, id.with("close"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
@@ -363,7 +407,7 @@ pub fn render(
     let left = r.left() + 54.;
     let total = active.and_then(|p| p.duration).unwrap_or(a.duration);
     let detail = if let Some(active) = active {
-        format!("{} / {}", clock(active.sink.get_pos()), clock(total))
+        format!("{} / {}", clock(active.position()), clock(total))
     } else {
         clock(total)
     };

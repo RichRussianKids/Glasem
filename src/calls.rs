@@ -2,7 +2,7 @@ mod audio;
 mod group;
 mod media;
 mod panel;
-mod video;
+pub(crate) mod video;
 
 use crate::network::Event;
 use anyhow::{Context, Result, bail, ensure};

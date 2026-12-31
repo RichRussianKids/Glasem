@@ -47,13 +47,15 @@ impl Screen {
         ui.ctx().request_repaint_after(Duration::from_millis(50));
     }
 }
-fn rgb(f: &Frame, rotation: i32) -> Option<ColorImage> {
+pub(crate) fn rgb(f: &Frame, rotation: i32) -> Option<ColorImage> {
     let (w, h) = (f.width as usize, f.height as usize);
     if w == 0
         || h == 0
         || w > 2048
         || h > 2048
         || f.bit_depth != 8
+        || f.y.len() != w * h
+        || f.v.len() != w * h / 4
         || f.u.len() != w * h / 4
         || w % 2 + h % 2 != 0
     {
@@ -111,7 +113,7 @@ pub struct Video {
     camera: Option<(SyncSender<()>, Receiver<Vec<u8>>)>,
 }
 impl Video {
-    pub fn new(screen: &Screen) -> Self {
+    pub(super) fn new(screen: &Screen) -> Self {
         let (decoder, frames) = sync_channel::<VideoAccessUnit>(4);
         let image = screen.image.clone();
         std::thread::spawn(move || {

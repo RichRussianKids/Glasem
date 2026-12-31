@@ -120,6 +120,7 @@ pub struct Entity {
     range: Range<usize>,
     filtered: Option<(usize, Range<usize>)>,
     kind: Kind,
+    href: Option<String>,
 }
 impl Entity {
     fn span(&self, len: usize) -> &Range<usize> {
@@ -149,7 +150,7 @@ pub fn entities(m: &grammers_client::message::Message) -> Vec<Entity> {
     decode(&raw.message, raw.entities.as_deref().unwrap_or_default())
 }
 
-fn decode(text: &str, raw: &[tl::enums::MessageEntity]) -> Vec<Entity> {
+pub fn decode(text: &str, raw: &[tl::enums::MessageEntity]) -> Vec<Entity> {
     if raw.is_empty() || text.is_empty() {
         return Vec::new();
     }
@@ -212,11 +213,32 @@ fn decode(text: &str, raw: &[tl::enums::MessageEntity]) -> Vec<Entity> {
                 range,
                 filtered,
                 kind,
+                href: match part {
+                    E::TextUrl(v) => Some(v.url.clone()),
+                    _ => None,
+                },
             })
         })
         .collect()
 }
 
+pub fn editable(body: &str, entities: &[Entity]) -> crate::rich::Marks {
+    use crate::rich::{Marks, Style};
+    Marks::from_spans(entities.iter().filter_map(|m| {
+        let style = match &m.kind {
+            Kind::Bold => Style::Bold,
+            Kind::Italic => Style::Italic,
+            Kind::Underline => Style::Underline,
+            Kind::Spoiler => Style::Spoiler,
+            Kind::Code => Style::Code,
+            Kind::Strike => Style::Strike,
+            Kind::Link(_) => Style::Link(m.href.clone()?),
+        };
+        let start = body.get(..m.range.start)?.chars().count();
+        let len = body.get(m.range.clone())?.chars().count();
+        Some((start..start + len, style))
+    }))
+}
 pub fn preview(text: &str, entities: &[Entity]) -> String {
     let mut ranges = entities
         .iter()

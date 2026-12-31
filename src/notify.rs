@@ -12,6 +12,9 @@ pub struct Options {
     channels: bool,
     sound: bool,
     preview: bool,
+    quiet: bool,
+    quiet_from: u16,
+    quiet_to: u16,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -22,13 +25,71 @@ impl Default for Options {
             channels: true,
             sound: true,
             preview: false,
+            quiet: false,
+            quiet_from: 22 * 60,
+            quiet_to: 8 * 60,
         }
     }
 }
 impl Options {
+    fn quiet_at(&self, minute: u16) -> bool {
+        if !self.quiet {
+            return false;
+        }
+        let (a, b) = (self.quiet_from, self.quiet_to);
+        if a < b {
+            (a..b).contains(&minute)
+        } else if a > b {
+            minute >= a || minute < b
+        } else {
+            false
+        }
+    }
+    fn hours(&mut self, ui: &mut Ui, save: &mut bool) {
+        *save |= ui
+            .checkbox(
+                &mut self.quiet,
+                t("Quiet hours on this PC", "Тихие часы на этом ПК"),
+            )
+            .changed();
+        if self.quiet {
+            for (name, at) in [
+                (t("From", "С"), &mut self.quiet_from),
+                (t("To", "До"), &mut self.quiet_to),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.add_sized(vec2(54., 24.), Label::new(name));
+                    let (mut hour, mut minute) = ((*at / 60).min(23), *at % 60);
+                    fn edit(value: &mut u16, max: u16) -> DragValue<'_> {
+                        DragValue::new(value)
+                            .range(0..=max)
+                            .custom_formatter(|n, _| format!("{n:02.0}"))
+                    }
+                    *save |= ui.add(edit(&mut hour, 23)).changed();
+                    ui.label(":");
+                    *save |= ui.add(edit(&mut minute, 59)).changed();
+                    *at = hour * 60 + minute;
+                });
+            }
+            ui.weak(if self.quiet_from == self.quiet_to {
+                t(
+                    "Choose different times to enable",
+                    "Укажите разное время начала и окончания",
+                )
+            } else {
+                t(
+                    "No banners or sounds during these local hours. Calls are unaffected.",
+                    "Без баннеров и звука по местному времени. Звонки остаются включёнными.",
+                )
+            });
+        }
+    }
     fn allows(&self, c: &Chat, m: &Bubble, focused: bool) -> bool {
+        use chrono::Timelike;
+        let now = chrono::Local::now();
         self.enabled
-            && !c.muted
+            && !self.quiet_at((now.hour() * 60 + now.minute()) as u16)
+            && !c.muted_at(now.timestamp())
             && !c.own_dialog
             && !m.own
             && !focused
@@ -58,6 +119,7 @@ impl Options {
             ] {
                 *save |= ui.checkbox(item, name).changed();
             }
+            self.hours(ui, save);
         });
         ui.weak(t("Right-click a chat to mute or unmute it. Windows controls banner delivery and sound.","Нажмите ПКМ на чат для отключения или включения звука. Показ баннеров и звук зависят от настроек Windows."));
     }
@@ -152,11 +214,7 @@ impl Drop for Tray {
 }
 impl Glasem {
     pub fn incoming(&mut self, ctx: &Context, id: i64, m: &Bubble, silent: bool) {
-        let active = self.account.selected == Some(id)
-            && ctx.input(|i| i.focused)
-            && !self.settings
-            && self.account.viewer.is_none()
-            && !self.account.browser.active();
+        let active = self.thread_visible(ctx, id);
         let Some(c) = self.account.chats.iter_mut().find(|c| c.id == id) else {
             self.next_sync = Instant::now();
             return;
@@ -173,6 +231,7 @@ impl Glasem {
         c.preview = links::preview(&m.text, &m.entities);
         c.time = m.time.clone();
         c.own = m.own;
+        c.last_id = m.id;
         if !m.own && (!active || self.prefs.ghost_for(id)) {
             c.unread = c.unread.saturating_add(1);
         }
@@ -203,11 +262,34 @@ fn respects_mutes_and_surrogate_pairs() {
     let m = Bubble::default();
     assert!(o.allows(&c, &m, false));
     assert!(!o.allows(&c, &m, true));
-    c.muted = true;
+    c.mute_until = i32::MAX;
     assert!(!o.allows(&c, &m, false));
-    c.muted = false;
+    c.mute_until = 0;
     c.channel = true;
     o.channels = false;
     assert!(!o.allows(&c, &m, false));
     assert_eq!(wide::<3>("X😀"), [88, 0, 0]);
+}
+
+#[test]
+fn nighttime_and_temporary_mutes_expire_at_exact_boundary() {
+    let mut options = Options {
+        quiet: true,
+        ..Default::default()
+    };
+    assert!(options.quiet_at(22 * 60));
+    assert!(options.quiet_at(0));
+    assert!(!options.quiet_at(8 * 60));
+    options.quiet_from = 60;
+    options.quiet_to = 120;
+    assert!(options.quiet_at(119));
+    assert!(!options.quiet_at(120));
+    options.quiet_from = 120;
+    assert!(!options.quiet_at(120));
+    let chat = Chat {
+        mute_until: 900,
+        ..Default::default()
+    };
+    assert!(chat.muted_at(899));
+    assert!(!chat.muted_at(900));
 }

@@ -10,7 +10,7 @@ pub enum Action {
     Own,
     Leave,
     Window,
-    Mute(bool),
+    Mute(i32),
     Read(bool),
     Profile,
 }
@@ -73,13 +73,42 @@ pub fn menu(ui: &mut Ui, c: &Chat, folders: &[(usize, String)]) -> Option<Action
     if !c.own_dialog {
         item(
             ui,
-            if c.muted { "bell" } else { "muted" },
-            if c.muted {
+            if c.muted() { "bell" } else { "muted" },
+            if c.muted() {
                 crate::lang::t("Unmute", "Включить звук")
             } else {
                 crate::lang::t("Mute", "Выключить звук")
             },
-            Mute(!c.muted),
+            Mute(c.toggle_mute()),
+        );
+        message_menu::sub(
+            ui,
+            "muted",
+            lang::t("Mute for…", "Отключить на…"),
+            |ui| {
+                if c.muted()
+                    && c.mute_until != i32::MAX
+                    && let Some(time) = chrono::DateTime::from_timestamp(i64::from(c.mute_until), 0)
+                {
+                    ui.weak(format!(
+                        "{} {}",
+                        lang::t("Until", "До"),
+                        time.with_timezone(&chrono::Local).format("%d.%m %H:%M")
+                    ));
+                }
+                for (name, seconds) in [
+                    (lang::t("15 minutes", "15 минут"), 900),
+                    (lang::t("1 hour", "1 час"), 3600),
+                    (lang::t("8 hours", "8 часов"), 8 * 3600),
+                    (lang::t("1 day", "1 день"), 86400),
+                    (lang::t("1 week", "1 неделю"), 7 * 86400),
+                ] {
+                    let until =
+                        (chrono::Utc::now().timestamp() + seconds).min(i64::from(i32::MAX)) as i32;
+                    item(ui, "muted", name, Mute(until));
+                }
+                item(ui, "muted", lang::t("Forever", "Навсегда"), Mute(i32::MAX));
+            },
         );
     }
     item(

@@ -263,17 +263,7 @@ pub async fn album(client: Client, peer: PeerRef, d: &Draft, silent: bool) -> Re
     for (i, path) in d.photos.iter().enumerate() {
         let file = client.upload_file(path).await?;
         let media = client
-            .upload_media(
-                peer,
-                tl::types::InputMediaUploadedPhoto {
-                    spoiler: false,
-                    file: file.raw,
-                    stickers: None,
-                    ttl_seconds: None,
-                    live_photo: false,
-                    video: None,
-                },
-            )
+            .upload_media(peer, crate::outbox::photo(file.raw, d.spoiler))
             .await?
             .and_then(|v| v.to_raw_input_media())
             .ok_or_else(|| {
@@ -282,6 +272,7 @@ pub async fn album(client: Client, peer: PeerRef, d: &Draft, silent: bool) -> Re
                     "Не удалось подготовить все фотографии. Альбом не отправлен."
                 ))
             })?;
+        let media = crate::outbox::album_photo(media, d.spoiler)?;
         let random_id =
             getrandom::u64().map_err(|_| anyhow::anyhow!("Random ID unavailable"))? as i64;
         multi_media.push(
@@ -293,7 +284,9 @@ pub async fn album(client: Client, peer: PeerRef, d: &Draft, silent: bool) -> Re
                 } else {
                     String::new()
                 },
-                entities: None,
+                entities: (i == 0)
+                    .then(|| d.marks.wire(&d.text))
+                    .filter(|rows| !rows.is_empty()),
             }
             .into(),
         );

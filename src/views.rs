@@ -340,38 +340,7 @@ impl Glasem {
                 self.settings_header(ui);
                 if self.tab>=3{self.settings_section(ui,&mut save);}
                 else if self.tab==0 {
-                    Grid::new("layouts").num_columns(3).spacing([6.,5.]).show(ui,|ui|{
-                        for (i,(mode,name)) in LayoutMode::all().into_iter().enumerate(){
-                            if ui.add_sized([110.,30.],Button::new(name).selected(mode==self.prefs.layout)).clicked(){
-                                self.prefs.layout=mode;save=true;
-                            }
-                            if i%3==2{ui.end_row();}
-                        }
-                    });
-                    save|=ui.add(Slider::new(&mut self.prefs.zoom,70..=130).step_by(5.).suffix("%").text(crate::lang::t("Scale","Масштаб"))).changed();
-                    save|=ui.add(Slider::new(&mut self.prefs.curve,0..=40).suffix(" px").text(crate::lang::t("Panel corners","Углы панелей"))).changed();
-                    save|=ui.add(Slider::new(&mut self.prefs.message_radius,0..=22).text(crate::lang::t("Message corners","Углы сообщений"))).changed();
-                    save|=ui.add(Slider::new(&mut self.prefs.avatar_radius,0..=22).text(crate::lang::t("Avatar corners","Углы аватаров"))).changed();
-                    save|=ui.checkbox(&mut self.prefs.frost,crate::lang::t("Blur","Размытие")).changed();
-                    if !self.prefs.wallpaper{if ui.checkbox(&mut self.prefs.system_acrylic,crate::lang::t("System Acrylic","Системный Acrylic")).changed(){self.prefs.frost=true;save=true;}ui.weak(crate::lang::t("Switch glass mode  ·  Ctrl + Shift + B","Сменить режим стекла  ·  Ctrl + Shift + B"));}
-                    ui.horizontal(|ui|{
-                        save|=ui.selectable_value(&mut self.prefs.wallpaper,false,crate::lang::t("Live background","Живой фон")).changed();
-                        save|=ui.selectable_value(&mut self.prefs.wallpaper,true,crate::lang::t("Static wallpaper","Статичные обои")).changed();
-                    });
-                    if !self.prefs.wallpaper&&self.prefs.frost&&!self.acrylic{ui.small(crate::lang::t("Check transparency effects in Windows settings.","Windows не включила размытие. Проверьте эффекты прозрачности."));}
-                    ui.horizontal(|ui|{save|=ui.color_edit_button_srgb(&mut self.prefs.accent_rgb).changed();save|=ui.add(Slider::new(&mut self.prefs.accent_alpha,0..=100).suffix("%").text(crate::lang::t("Accent opacity","Непрозрачность акцента"))).changed();});if ui.add(Slider::new(&mut self.prefs.blur,1..=48).suffix(" px").text(crate::lang::t("Blur strength","Сила размытия"))).changed(){self.prefs.frost=true;self.prefs.system_acrylic=false;save=true;}
-if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.system_acrylic{crate::lang::t("Acrylic · Move the slider to switch to Air","Acrylic · переместите ползунок для перехода в Air")}else{crate::lang::t("Air unavailable. Windows uses a fixed radius.","Air недоступен. Windows использует фиксированный радиус.")});}
-                    ui.horizontal(|ui|{
-                        save|=ui.color_edit_button_srgb(&mut self.prefs.color).changed();
-                        save|=ui.add(Slider::new(&mut self.prefs.tint,0..=80).suffix("%").text("Tint")).changed();
-                    });
-                    save |= ui
-                        .add(
-                            Slider::new(&mut self.prefs.opacity, 12..=100)
-                                .suffix(" %")
-                                .text(crate::lang::t("Glass shading","Затемнение стекла")),
-                        )
-                        .changed();
+                    self.appearance(ui,&mut save);
                 save |= ui
                     .add(Slider::new(&mut self.prefs.size, 13.0..=23.0).text(crate::lang::t("Message text","Текст сообщений")))
                     .changed();
@@ -385,7 +354,7 @@ if !self.prefs.wallpaper&&self.system_blur.fallback(){ui.small(if self.prefs.sys
                     let p=&mut self.prefs;
                     let d=Settings::default();
                     p.accent_rgb=d.accent_rgb;p.accent_alpha=d.accent_alpha;p.menu_alpha=d.menu_alpha;p.menu_color=d.menu_color;p.menu_blur=d.menu_blur;
-                    p.layout=d.layout;p.zoom=d.zoom;p.curve=d.curve;p.blur=d.blur;p.wallpaper=d.wallpaper;
+                    p.layout=d.layout;p.zoom=d.zoom;p.curve=d.curve;p.blur=d.blur;p.wallpaper=d.wallpaper;p.system_acrylic=false;health::display_changed();
                     p.color=d.color;p.tint=d.tint;p.frost=d.frost;p.opacity=d.opacity;p.size=d.size;
                     p.avatar_radius=d.avatar_radius;p.message_radius=d.message_radius;save=true;
                 }
@@ -485,8 +454,14 @@ let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,crate::lang::t("Keep de
                 ui.horizontal(|ui|{
                     ui.label(crate::lang::t("Edit label","Метка правки"));
                     save|=ui.add(TextEdit::singleline(&mut self.prefs.edit_label).char_limit(10).desired_width(112.).hint_text(crate::lang::t("Hidden","Скрыта"))).changed();
-                    if ui.small_button(crate::lang::t("Reset","Сбросить")).clicked(){self.prefs.edit_label=Settings::default().edit_label;save=true;}
+                    if ui.small_button(crate::lang::t("Reset","Сбросить")).clicked(){self.prefs.edit_label=lang::t("edited  ","изм.  ").into();save=true;}
                 });
+                ui.horizontal(|ui|{
+                    ui.label(lang::t("Deletion label","Метка удаления"));
+                    save|=ui.add(TextEdit::singleline(&mut self.prefs.deleted_label).char_limit(16).desired_width(112.).hint_text(lang::t("Deleted","Удалено"))).changed();
+                    if ui.small_button(lang::t("Reset","Сбросить")).clicked(){self.prefs.deleted_label.clear();save=true;}
+                });
+                save|=ui.checkbox(&mut self.prefs.hide_stories,lang::t("Hide stories in profiles","Скрыть истории в профилях")).changed();
                 save|=ui.checkbox(&mut self.prefs.filter_zalgo,crate::lang::t("Remove stacked marks (Zalgo)","Убирать нагромождения знаков (Zalgo)")).changed();
                 ui.horizontal_wrapped(|ui|{
                     ui.label(crate::lang::t("Reactions","Реакции"));
@@ -503,9 +478,7 @@ let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,crate::lang::t("Keep de
                 save|=ui.checkbox(&mut self.prefs.no_webpage,crate::lang::t("Disable link previews","Отправлять ссылки без предпросмотра")).changed();
                 ui.separator();
                 }else{
-                save|=ui.checkbox(&mut self.prefs.auto,crate::lang::t("Update Glasem automatically","Автообновление Glasem")).changed();
-                ui.small(crate::lang::t("Check GitHub for stable Rust builds at startup and install on exit.","Проверять стабильные сборки Rust на GitHub при запуске. Устанавливать при выходе."));
-                if self.prefs.auto{ui.label(self.updater.status);}
+                if self.account.stage!=Stage::Demo {save|=self.updater.panel(ui,&mut self.prefs.auto,&mut self.prefs.beta_updates);}else{ui.weak(lang::t("Updates are disabled in demo mode.","В демонстрации обновления отключены."));}
                 ui.label(
                     RichText::new(concat!("Glasem ",env!("CARGO_PKG_VERSION")," · Rust"))
                         .color(DIM)
@@ -704,8 +677,24 @@ let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,crate::lang::t("Keep de
                     {
                         profile = Some(chat.clone());
                     }
-                    let text =
-                        p.with_clip_rect(r.shrink2(vec2(0., 5.)).with_max_x(r.right() - 54.));
+                    let tick = activity::receipt(chat, chat.own, chat.last_id);
+                    let stamp_width = p
+                        .layout_no_wrap(chat.time.clone(), font(11.5, false), DIM)
+                        .size()
+                        .x;
+                    let stamp_edge = r.right() - stamp_width - 10.;
+                    if let Some(read) = tick {
+                        activity::tick(
+                            p,
+                            pos2(stamp_edge - 9., r.top() + 17.),
+                            read,
+                            self.prefs.accent(),
+                        );
+                    }
+                    let text = p.with_clip_rect(
+                        r.shrink2(vec2(0., 5.))
+                            .with_max_x(stamp_edge - if tick.is_some() { 23. } else { 5. }),
+                    );
                     clipped_line(&text, r.min + vec2(56., 17.), &chat.name, 15.5, true, INK);
                     let short = snippet(&self.prefs.display(&chat.preview), 64);
                     let preview = if self.prefs.streamer
@@ -739,7 +728,7 @@ let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,crate::lang::t("Keep de
                         let description = if d.text.trim().is_empty() {
                             lang::t("Attachment", "Вложение").into()
                         } else {
-                            snippet(&d.text, 52)
+                            d.marks.preview(&d.text)
                         };
                         let caption = lang::t("Draft", "Черновик");
                         let color = Color32::from_rgb(255, 154, 138);
@@ -751,6 +740,19 @@ let mut changed=ui.checkbox(&mut self.prefs.keep_deleted,crate::lang::t("Keep de
                             .x
                             + 6.;
                         clipped_line(&sub, at + vec2(dx, 0.), &description, 13.5, false, DIM);
+                    } else if let Some(note) =
+                        self.account
+                            .activity
+                            .label(chat, &self.account.chats, self.prefs.streamer)
+                    {
+                        clipped_line(
+                            &sub,
+                            r.min + vec2(56., 39.),
+                            &note,
+                            13.5,
+                            false,
+                            self.prefs.accent(),
+                        );
                     } else {
                         clipped_line(&sub, r.min + vec2(56., 39.), preview, 13.5, false, DIM);
                     }

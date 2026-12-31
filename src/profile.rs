@@ -86,7 +86,7 @@ use crate::gallery::{Item, Tab};
 pub enum Change {
     Schedule,
     Reminder(tl::enums::InputGroupCall, bool),
-    Mute(bool),
+    Mute(i32),
     Name(String, String),
 }
 pub async fn change(client: Client, peer: PeerRef, op: &Change) -> anyhow::Result<()> {
@@ -120,7 +120,7 @@ pub async fn change(client: Client, peer: PeerRef, op: &Change) -> anyhow::Resul
                     settings: tl::types::InputPeerNotifySettings {
                         show_previews: None,
                         silent: None,
-                        mute_until: Some(if *mute { i32::MAX } else { 0 }),
+                        mute_until: Some(*mute),
                         sound: None,
                         stories_muted: None,
                         stories_hide_sender: None,
@@ -684,8 +684,8 @@ if live && card.counts.as_ref().is_some_and(|v|v.values.iter().all(Option::is_no
                             if action_tile(ui,"phone",crate::lang::t("Call","Звонок"),self.callable(&c)).clicked(){
                                 self.account.dial=Some(c.clone());open=false;
                             }
-                            if action_tile(ui,if c.muted{"muted"}else{"bell"},if c.muted{crate::lang::t("Unmute","Вкл. звук")}else{crate::lang::t("Silent","Без звука")},ready).clicked(){
-                                self.request(Request::Change(id,Change::Mute(!c.muted)));
+                            if action_tile(ui,if c.muted(){"muted"}else{"bell"},if c.muted(){crate::lang::t("Unmute","Вкл. звук")}else{crate::lang::t("Silent","Без звука")},ready).clicked(){
+                                self.request(Request::Change(id,Change::Mute(c.toggle_mute())));
                             }
                             let extra=action_tile(ui,"more",crate::lang::t("More","Ещё"),true);
                             Popup::menu(&extra).show(|ui|{
@@ -908,7 +908,8 @@ if let Some(i) = card.selected
                             if ui.button(crate::lang::t("Copy text","Скопировать текст")).clicked() {
                                 ctx.copy_text(item.text.clone());
                             }
-                            if matches!(card.tab,Tab::Music|Tab::Voice)
+                            if (item.video||card.tab==Tab::Gif)&&ready&&ui.button(crate::lang::t("Play video","Смотреть видео")).clicked(){self.play_video(ctx,id,cinema::Source::Message(item.id),card.tab==Tab::Gif);}
+if matches!(card.tab,Tab::Music|Tab::Voice)
                                 && ui
                                     .add_enabled(
                                         ready && self.account.call.is_none(),
@@ -951,7 +952,7 @@ if let Some(i) = card.selected
                                                 Vec2::splat(109.),
                                                 Sense::click(),
                                             );
-                                            if let Some(img) = &item.image {
+                                            if item.concealed {crate::attachments::spoiler(ui,r);}else if let Some(img) = &item.image {
                                                 Image::new(img).corner_radius(5).paint_at(ui, r);
                                             } else {
                                                 ui.painter().rect_filled(r, 5, white(14));

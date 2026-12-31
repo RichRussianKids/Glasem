@@ -186,6 +186,13 @@ pub fn glyph(p: &Painter, c: Pos2, kind: &str, col: Color32) {
         p.line_segment([c + vec2(x, y), c + vec2(u, v)], stroke);
     };
     match kind {
+        "smile" => {
+            p.circle_stroke(c, 9., st);
+            for x in [-3., 3.] {
+                p.circle_filled(pt(x, -2.5), 1.1, col);
+            }
+            arc(0.42, 2.72, 4.6);
+        }
         "settings" => {
             for (y, x) in [(-6., -3.), (0., 4.), (6., -1.)] {
                 line(-9., y, x - 2., y);

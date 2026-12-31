@@ -7,6 +7,8 @@ use std::{fs, path::PathBuf};
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 struct Text {
     body: String,
+    #[serde(default)]
+    marks: rich::Marks,
     reply: Option<i32>,
 }
 #[derive(Default)]
@@ -34,6 +36,7 @@ impl Vault {
                     id,
                     Draft {
                         text: text.body.clone(),
+                        marks: text.marks.clone(),
                         reply: text.reply,
                         ..Default::default()
                     },
@@ -70,12 +73,13 @@ impl Vault {
                 && self
                     .cache
                     .get(id)
-                    .is_none_or(|v| v.body != d.text || v.reply != d.reply)
+                    .is_none_or(|v| v.body != d.text || v.reply != d.reply || v.marks != d.marks)
             {
                 self.cache.insert(
                     *id,
                     Text {
                         body: d.text.clone(),
+                        marks: d.marks.clone(),
                         reply: d.reply,
                     },
                 );
@@ -128,12 +132,25 @@ impl Vault {
 }
 impl Account {
     pub fn begin_edit(&mut self, id: i64, mid: i32, text: String) {
+        let marks = self
+            .messages
+            .get(&id)
+            .and_then(|v| v.iter().find(|m| m.id == mid))
+            .or_else(|| {
+                self.browser
+                    .rows()
+                    .and_then(|r| r.iter().find(|m| m.id == mid))
+            })
+            .filter(|m| m.text == text)
+            .map(|m| links::editable(&text, &m.entities))
+            .unwrap_or_default();
         let current = self.drafts.entry(id).or_default();
         if current.edit.is_none() {
             self.vault.parked.insert(id, std::mem::take(current));
         }
         *current = Draft {
             edit: Some(mid),
+            marks,
             text,
             ..Default::default()
         };
@@ -238,6 +255,7 @@ fn encrypted_checkpoint_and_clear() {
         123,
         Draft {
             text: "draft proof".into(),
+            marks: rich::Marks::from_spans(std::iter::once((0..5, rich::Style::Bold))),
             ..Default::default()
         },
     )]);
@@ -247,6 +265,7 @@ fn encrypted_checkpoint_and_clear() {
     let out: HashMap<i64, Text> =
         serde_json::from_slice(&storage::dpapi(bytes, false).unwrap()).unwrap();
     assert_eq!(out[&123].body, "draft proof");
+    assert_eq!(out[&123].marks, rows[&123].marks);
     v.sync(&rows, false, None).unwrap();
     assert!(!p.exists());
 }

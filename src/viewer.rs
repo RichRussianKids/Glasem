@@ -74,7 +74,7 @@ impl Glasem {
                 card.items
                     .iter()
                     .rev()
-                    .filter(|item| item.photo)
+                    .filter(|item| item.photo && (!item.concealed || item.id == mid))
                     .map(|item| Entry {
                         mid: item.id,
                         name: item
@@ -93,6 +93,7 @@ impl Glasem {
                     .flatten()
                     .filter(|m| {
                         m.photo
+                            && (!m.concealed || m.id == mid)
                             && !m.deleted
                             && !self.account.hidden.contains(&(peer, m.id))
                             && (self.account.revealed.contains(&peer)
@@ -163,7 +164,7 @@ impl Glasem {
                     .items
                     .iter()
                     .rev()
-                    .filter(|item| item.photo)
+                    .filter(|item| item.photo && !item.concealed)
                     .map(|item| Entry {
                         mid: item.id,
                         name: item
@@ -430,6 +431,38 @@ impl Glasem {
             self.open_photo(peer, mid);
         }
     }
+}
+#[test]
+fn photo_arrows_skip_spoilers_even_when_cached() {
+    let ctx = Context::default();
+    let mut app = test_app();
+    app.account.messages.insert(
+        6,
+        (1..=4)
+            .map(|id| Bubble {
+                id,
+                photo: true,
+                concealed: id % 2 == 0,
+                ..Default::default()
+            })
+            .collect(),
+    );
+    for id in 1..=4 {
+        app.account.photos.insert(
+            (6, id),
+            ctx.load_texture(
+                "mock",
+                ColorImage::filled([3, 3], INK),
+                TextureOptions::LINEAR,
+            ),
+        );
+    }
+    app.open_photo(6, 1);
+    let list = |v: &Viewer| v.entries.iter().map(|e| e.mid).collect::<Vec<_>>();
+    assert_eq!(list(app.account.viewer.as_ref().unwrap()), vec![1, 3]);
+    app.account.viewer = None;
+    app.open_photo(6, 2);
+    assert_eq!(list(app.account.viewer.as_ref().unwrap()), vec![1, 2, 3]);
 }
 #[test]
 fn photo_preserves_aspect_when_rotated() {

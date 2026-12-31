@@ -140,6 +140,7 @@ impl Surface {
                 SetWindowLongW(hwnd, GWL_EXSTYLE, style & !(WS_EX_LAYERED as i32));
                 SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED as i32);
                 if submit() == 0 {
+                    crate::health::submit_failed();
                     crate::backdrop::raw_accent(hwnd, false);
                 }
             }
@@ -167,6 +168,12 @@ unsafe extern "system" fn after_swap(
 ) -> isize {
     unsafe {
         crate::notify::handle(msg, l);
+        if matches!(
+            msg,
+            WM_DISPLAYCHANGE | WM_DWMCOMPOSITIONCHANGED | WM_POWERBROADCAST
+        ) {
+            crate::health::display_changed();
+        }
         if msg == SUBMIT {
             let _ = SURFACE.try_with(|s| {
                 if let Ok(current) = s.try_borrow()

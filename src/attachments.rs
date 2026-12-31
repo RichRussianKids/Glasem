@@ -60,6 +60,34 @@ pub fn tile(ui: &mut Ui, r: Rect, img: Option<&TextureHandle>, radius: CornerRad
         glyph(ui.painter(), r.center(), "photo", DIM);
     }
 }
+pub fn spoiler(ui: &mut Ui, r: Rect) {
+    if !ui.is_rect_visible(r) {
+        return;
+    }
+    let p = ui.painter_at(r);
+    p.rect_filled(r, 10, tint(54, 73, 95, 195));
+    let mut seed = 173777u32;
+    let mut noise = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as f32 / 16777216.
+    };
+    for _ in 0..((r.area() / 140.) as usize).min(420) {
+        let at = r.shrink(5.).lerp_inside(vec2(noise(), noise()));
+        p.circle_filled(at, noise() * 1.1 + 0.3, white((noise() * 95.) as u8 + 24));
+    }
+    let text = lang::t("Spoiler", "Спойлер");
+    if r.width() > 84. && r.height() > 34. {
+        p.rect_filled(
+            Rect::from_center_size(r.center(), vec2(80., 26.)),
+            13,
+            Color32::from_black_alpha(142),
+        );
+        label(&p, r.center(), Align2::CENTER_CENTER, text, 12., true, INK);
+    }
+    if ui.rect_contains_pointer(r) {
+        ui.ctx().set_cursor_icon(CursorIcon::ZoomIn);
+    }
+}
 pub fn album(
     ui: &mut Ui,
     w: f32,
@@ -71,22 +99,26 @@ pub fn album(
     let mut over = None;
     for (m, cell) in items.iter().zip(cells) {
         let c = cell.translate(r.min.to_vec2());
-        let img = lookup(m.id, ui.is_rect_visible(c));
-        let l = c.left() <= r.left() + 1.;
-        let t = c.top() <= r.top() + 1.;
-        let b = c.bottom() >= r.bottom() - 1.;
-        let right = c.right() >= r.right() - 1.;
-        tile(
-            ui,
-            c,
-            img.as_ref(),
-            CornerRadius {
-                nw: 11 * u8::from(l && t),
-                ne: 11 * u8::from(right && t),
-                sw: 11 * u8::from(l && b),
-                se: 11 * u8::from(right && b),
-            },
-        );
+        if m.concealed {
+            spoiler(ui, c);
+        } else {
+            let img = lookup(m.id, ui.is_rect_visible(c));
+            let l = c.left() <= r.left() + 1.;
+            let t = c.top() <= r.top() + 1.;
+            let b = c.bottom() >= r.bottom() - 1.;
+            let right = c.right() >= r.right() - 1.;
+            tile(
+                ui,
+                c,
+                img.as_ref(),
+                CornerRadius {
+                    nw: 11 * u8::from(l && t),
+                    ne: 11 * u8::from(right && t),
+                    sw: 11 * u8::from(l && b),
+                    se: 11 * u8::from(right && b),
+                },
+            );
+        }
         if ui.rect_contains_pointer(c) {
             over = Some(m.id);
             ui.ctx().set_cursor_icon(CursorIcon::ZoomIn);
@@ -152,6 +184,23 @@ pub fn file(
         });
     }
     (photo, hit && !photo)
+}
+#[test]
+fn hidden_album_never_asks_for_preview_textures() {
+    let ctx = Context::default();
+    setup(&ctx);
+    let hidden = Bubble {
+        photo: true,
+        concealed: true,
+        ..Default::default()
+    };
+    let _ = ctx.run(RawInput::default(), |ctx| {
+        CentralPanel::default().show(ctx, |ui| {
+            album(ui, 300., &[&hidden, &hidden], |_, _| {
+                panic!("photo preview requested for spoiler")
+            });
+        });
+    });
 }
 #[test]
 fn album_layout() {
